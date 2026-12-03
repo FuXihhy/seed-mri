@@ -168,14 +168,22 @@
   #useLayer, #dataCrop { min-height:28px; font-size:12px; }
   @media(max-width:640px){ .data-grid { grid-template-columns:1fr; } #uploadArea { padding:12px; } }
   .slice-pane .pane-head { justify-content: flex-start; gap: 10px; }
+  .slice-title { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #markerText { margin: 0; }
   .viewer-images :is(.stage, .image) { width: 100%; height: auto; aspect-ratio: 1; }
   .viewer-images canvas { position: absolute; inset: 0; }
   @media (min-width: 760px) {
     .viewer-images, .viewer-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .viewer-images { grid-template-rows: auto auto auto; row-gap: 0; }
+    .viewer-images > .pane { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; }
   }
   .preparing-images :is(#datasetSection, #volumeTools) { visibility: hidden; }
   #startupStatus { margin-top: 18px; color: var(--muted); font-size: 14px; }
   .fit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+  .slice-labels { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+  .z-controls .axis-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 400; min-height: 44px; cursor: pointer; }
+  .axis-toggle input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+  .z-controls .between { flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -235,7 +243,7 @@
           </div>
         </section>
         <section class="pane slice-pane" aria-labelledby="sliceHeading">
-          <div class="pane-head"><h3 id="sliceHeading">当前横截面</h3><span class="meta" id="sliceOffset"></span></div>
+          <div class="pane-head"><div class="slice-title"><h3 id="sliceHeading">当前横截面</h3><span class="meta" id="sliceOffset"></span></div><span class="hint" id="markerText" role="status"></span></div>
           <div class="image"><canvas id="raw" tabindex="0" aria-label="当前横截面，点击标记位置，左右键跳到相邻层。"></canvas></div>
           <p class="hint" id="sliceGeometry"></p>
         </section>
@@ -243,10 +251,13 @@
       <div class="viewer-settings" role="group" aria-label="三维视图与横截面设置">
       <div class="general-controls">
         <section class="setting-group" aria-labelledby="sliceSettingsHeading">
-          <h3 id="sliceSettingsHeading">剖面位置</h3>
+          <h3 id="sliceSettingsHeading">显示设置</h3>
           <div class="z-controls">
             <div class="between">
-              <label for="slice">沿 z 轴移动剖面</label>
+              <div class="slice-labels">
+                <label for="slice">沿 z 轴移动剖面</label>
+                <label class="axis-toggle" for="reverseZ"><input id="reverseZ" type="checkbox">反转 z 轴</label>
+              </div>
               <div class="precision"><label class="small" for="zNumber">z</label><input type="number" id="zNumber" step="any" inputmode="decimal" aria-describedby="zRef"><span id="zUnit"></span></div>
             </div>
             <input id="slice" type="range" step="any" aria-describedby="zRef">
@@ -259,28 +270,21 @@
           </div>
           <p class="hint" id="zRef"></p>
         </section>
-        <section class="setting-group" aria-labelledby="displayHeading">
-          <div class="pane-head">
-            <h3 id="displayHeading">显示设置</h3>
+        <section class="setting-group" aria-label="图像与拟合显示">
+          <div class="switches" role="group" aria-label="体显示方式">
+            <button id="cutMode" aria-pressed="true">剖至当前位置</button>
+            <button id="wholeMode" aria-pressed="false">完整样品</button>
           </div>
           <div class="fit-actions">
             <button type="button" id="runFit">生成黄豆拟合</button>
             <label class="fit-toggle" id="fitToggle" for="fitOverlay"><input id="fitOverlay" type="checkbox" aria-describedby="fitStatus"><span>显示黄豆拟合外形</span></label>
           </div>
           <p class="hint" id="fitStatus" role="status" aria-live="polite"></p>
-          <div class="switches" role="group" aria-label="体显示方式">
-            <button id="cutMode" aria-pressed="true">剖至当前位置</button>
-            <button id="wholeMode" aria-pressed="false">完整样品</button>
-          </div>
-          <div class="view-notes">
-            <span class="hint" id="fitHelp">拖动旋转，滚轮缩放。青框标出所选横截面。</span>
-          </div>
           <div class="display-range">
             <button id="landmark" hidden></button>
             <div class="window"><label for="win">灰度窗上限</label><input id="win" type="range"><output id="winVal" for="win"></output></div>
           </div>
           <div class="global-opacity"><label for="globalOpacity">整体不透明度</label><input id="globalOpacity" type="range" min="0" max="100" value="100"><output id="globalOpacityVal" for="globalOpacity">100%</output></div>
-          <p class="hint" id="markerText"></p>
         </section>
       </div>
         <section class="materials" id="seedControls" aria-labelledby="materialsHeading">
@@ -358,7 +362,46 @@ function displaySpacing(config) {
     return [1,ref[1]/ref[0],ref[2]/ref[0]];
   return config.spacing;
 }
-function mountVolume(config,vox,labels) {
+function reverseVolumeDisplay(config,vox,labels) {
+  const [depth,height,width]=config.shape,plane=height*width,last=depth-1;
+  const centers=config.zPositions.map(z=>z-config.zPositions[0]),extent=centers[last];
+  const flip=index=>last-index;
+  const reversePlanes=values=>{
+    const result=new values.constructor(values.length);
+    for(let k=0;k<depth;k++)result.set(values.subarray(k*plane,(k+1)*plane),flip(k)*plane);
+    return result;
+  };
+  const candidates=config.seedCandidates,[sx,sy]=config.shear || [0,0];
+  const runs=[];
+  for(const [start,length,id] of candidates.instanceRuns || []) {
+    const end=start+length;
+    for(let offset=start;offset<end;) {
+      const k=Math.floor(offset/plane),count=Math.min(end-offset,(k+1)*plane-offset);
+      runs.push([flip(k)*plane+offset%plane,count,id]);
+      offset+=count;
+    }
+  }
+  runs.sort((a,b)=>a[0]-b[0]);
+  const locations=(candidates.locations || []).map(p=>{
+    const result={...p,index:flip(p.index),firstIndex:flip(p.lastIndex ?? p.index),lastIndex:flip(p.firstIndex ?? p.index)};
+    for(const key of ['supportIndices','anchorIndices','estimatedIndices'])
+      if(p[key])result[key]=p[key].map(flip).sort((a,b)=>a-b);
+    return result;
+  });
+  const soyModels=(candidates.soyModels || []).map(model=>({
+    ...model,center:[model.center[0]-sx*extent,model.center[1]-sy*extent,extent-model.center[2]],
+    shape:model.shape.map((row,i)=>row.map((v,j)=>v*(i===2?-1:1)*(j===2?-1:1)))
+  }));
+  const result={...config,zPositions:centers.slice().reverse().map(z=>extent-z),
+    shear:[-sx,-sy],initialIndex:flip(config.initialIndex ?? Math.floor(last/2)),
+    seedCandidates:{...candidates,locations,soyModels,instanceRuns:runs}};
+  if(config.landmark)result.landmark={...config.landmark,index:flip(config.landmark.index)};
+  return {config:result,vox:reversePlanes(vox),labels:reversePlanes(labels)};
+}
+function mountVolume(config,vox,labels,reverseZ=false) {
+if(reverseZ)({config,vox,labels}=reverseVolumeDisplay(config,vox,labels));
+el('reverseZ').checked=reverseZ;
+
 const unit=config.spatialUnit==='voxel'?'体素':'mm', isFID=config.acquisition?.kind==='fid';
 const layerName=isFID?'重建层':'采集层';
 const signalText=v=>v!==0&&Math.abs(v)<.001?v.toExponential(2):fmt(v,3);
@@ -377,6 +420,7 @@ const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
 const fmt = (x, digits = 2) => Number(x.toFixed(digits)).toString();
 const centers = config.zPositions.map(z => z - config.zPositions[0]);
 const last = depth - 1;
+const sourceLayer = k => (reverseZ ? last-k : k)+1;
 const endZ = centers[last];
 const tolerance = Math.max(1e-9, Math.min(...centers.slice(1).map((z,i) => z-centers[i]))*1e-7);
 const fmtZ = z => z.toLocaleString('en-US',{minimumFractionDigits:2, maximumFractionDigits:5,useGrouping:false});
@@ -411,7 +455,7 @@ function locate(z) {
   if (Math.abs(z - centers[high]) <= tolerance) return {low:high, high, mix:0, nearest:high};
   const delta = z - centers[low];
   const gap = centers[high] - centers[low];
-  return {low, high, mix:delta / gap, nearest:delta <= gap / 2 + tolerance ? low : high};
+  return {low, high, mix:delta / gap, nearest:(reverseZ ? delta < gap/2-tolerance : delta <= gap/2+tolerance) ? low : high};
 }
 function samplePlane(index, at) {
   const lo = vox[at.low * planeSize + index];
@@ -805,7 +849,7 @@ win.min=windowLow+range*.35; win.max=windowLow+range*1.8; win.step='any'; win.va
 el('extent').textContent=fmtZ(endZ)+' '+unit;el('zZero').textContent='0 '+unit;el('zUnit').textContent=unit;
 el('dataset').textContent=config.title || '磁共振体数据';
 el('acquisition').textContent=[config.sequence,depth+' 层',width+' × '+height+' px'].filter(Boolean).join(' · ');
-el('zRef').textContent='z 从第一层中心计起，相邻'+layerName+'之间线性插值，正好等距时显示较小层号。';
+el('zRef').textContent='z 从'+(reverseZ?'末层':'第一层')+'中心计起，相邻'+layerName+'之间线性插值，层号沿用原始数据编号。';
 if(config.thickness&&unit==='mm') el('zRef').textContent+=' 层厚 '+fmt(config.thickness,3)+' mm。';
 el('landmark').hidden=!config.landmark;
 if(config.landmark) el('landmark').textContent=config.landmark.label || '定位标记点';
@@ -814,13 +858,12 @@ function update(fast=false, keepNumber=false){
   const singleSoy=soyModels.length===1?soyModels[0]:selectedSoy?.material===2?soyModels.find(m=>m.id===selectedSoy.objectId):null;
   state.focusFit=!state.cut && !visible[0] && !visible[1] && showFits()?singleSoy:null;
   const at=locate(state.z),exact=at.low===at.high;
-  const nearest='最近'+layerName+' · 第 '+(at.nearest+1)+' / '+depth+' 层';
-  const label=exact?layerName+'中心':'第 '+(at.low+1)+'–'+(at.high+1)+' 层间插值';
+  const nearest='最近'+layerName+' · 第 '+sourceLayer(at.nearest)+' / '+depth+' 层';
+  const label=exact?layerName+'中心':'第 '+sourceLayer(at.low)+'–'+sourceLayer(at.high)+' 层间插值';
   el('nearestLabel').textContent=nearest;
   el('zLabel').textContent='z = '+fmtZ(state.z)+' '+unit+' · '+label;
-  el('sliceOffset').textContent=exact?'第 '+(at.nearest+1)+' / '+depth+' 层':label;
+  el('sliceOffset').textContent=exact?'第 '+sourceLayer(at.nearest)+' / '+depth+' 层':label;
   el('volHeading').textContent=isolatedFit()?'黄豆拟合外形':'三维视图';
-  el('fitHelp').textContent=isolatedFit()?'光滑表面表示多层拟合的几何形状。取消勾选可对照实测信号。':'拖动旋转，滚轮缩放。青框标出所选横截面。';
   slider.value=state.z;
   slider.setAttribute('aria-valuetext','z '+fmtZ(state.z)+' '+unit+'，'+nearest+'，'+label);
   if(!keepNumber) number.value=fmt(state.z,6);
@@ -996,10 +1039,26 @@ const observer=new ResizeObserver(()=>{drawPlane();scheduleVolume()});observer.o
 update();
 return {
   ready,
-  getView(){return {z:state.z,yaw:state.yaw,elevation:state.elevation,zoom:state.zoom,
+  getView(){return {reverseZ,materials:{visible:[...visible],inverted:[...inverted],colors:[...classColors],opacity:[...classOpacity],colored:state.colored,fit:el('fitOverlay').checked,filter:el('filterMode').value},z:state.z,yaw:state.yaw,elevation:state.elevation,zoom:state.zoom,
     upper:state.upper,cut:state.cut,cropped:state.box===sampleBox,globalOpacity:state.globalOpacity};},
   restoreView(saved){
-    const {cropped,...camera}=saved;
+    const {cropped,reverseZ:direction,materials,...camera}=saved;
+    if(materials){
+      visible.splice(0,visible.length,...materials.visible);
+      inverted.splice(0,inverted.length,...materials.inverted);
+      classColors.splice(0,classColors.length,...materials.colors);
+      classOpacity.splice(0,classOpacity.length,...materials.opacity);
+      state.colored=materials.colored;
+      el('fitOverlay').checked=materials.fit;
+      el('filterMode').value=materials.filter;
+      for(const m of items){
+        if(m>0){el('color-'+m).value=classColors[m];el('invert-'+m).checked=inverted[m];}
+        const opacity=el('opacity-'+m);
+        opacity.value=Math.round(classOpacity[m]*100);
+        opacity.nextElementSibling.textContent=opacity.value+'%';
+      }
+      buildColorLUT();
+    }
     Object.assign(state,camera);
     state.box=cropped?sampleBox:fullBox;
     win.value=state.upper;
@@ -1007,7 +1066,7 @@ return {
     el('globalOpacityVal').textContent=Math.round(100*state.globalOpacity)+'%';
     update();
   },
-  setLayer:k=>setZ(centers[k]),
+  setLayer:k=>setZ(centers[reverseZ?last-k:k]),
   dispose(){observer.disconnect();clearTimeout(settle);cancelAnimationFrame(pending);}
 };
 }
@@ -1563,9 +1622,10 @@ async function activateDataset(data, source = '已导入', view = null) {
   if(!data.labels)data.labels=new Uint8Array(vox.length);
   if(volumeView){volumeView.dispose();el('volumeTools').innerHTML=originalVolumeControls;}
   spatialCropped=false;el('dataCrop').hidden=!config.viewBox?.some((n,i)=>n!==[0,ny,0,nx][i]);
-  activeDataset=data;volumeView=mountVolume(config,vox,data.labels);
+  activeDataset=data;volumeView=mountVolume(config,vox,data.labels,view?.reverseZ || false);
   if (view) volumeView.restoreView(view);
   el('runFit').onclick=fitCurrentDataset;
+  el('reverseZ').onchange=reverseZDirection;
   updateFitAction();
   const a=config.acquisition||{}, meta=[];
   el('datasetSource').textContent=source;
@@ -1591,6 +1651,19 @@ async function activateDataset(data, source = '已导入', view = null) {
   await volumeView.ready;
   document.body.classList.remove('preparing-images');
   el('startupStatus').hidden=true;
+}
+async function reverseZDirection() {
+  if(!activeDataset)return;
+  const view={...volumeView.getView(),reverseZ:el('reverseZ').checked};
+  volumeView.dispose();
+  el('volumeTools').innerHTML=originalVolumeControls;
+  const {config,vox,labels}=activeDataset;
+  volumeView=mountVolume(config,vox,labels,view.reverseZ);
+  volumeView.restoreView(view);
+  el('reverseZ').onchange=reverseZDirection;
+  el('runFit').onclick=fitCurrentDataset;
+  updateFitAction();
+  await volumeView.ready;
 }
 function announce(message,error=false){
   el('uploadMessage').textContent=message;el('uploadMessage').dataset.state=error?'error':'';
@@ -1706,7 +1779,7 @@ async function fitCurrentDataset() {
       el('fitStatus').textContent=source.config.fitStatusText;
       return;
     }
-    const view=volumeView.getView();
+    const view={...volumeView.getView(),materials:null};
     const next={...source,config:{...source.config,seedCandidates:fitted.candidates,fitStatusText:''},labels:fitted.labels};
     await activateDataset(next,sourceLabel,view);
   } catch(error) {
