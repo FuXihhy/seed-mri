@@ -133,7 +133,18 @@
 
   .section { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); }
   #uploadArea { margin-top: 18px; padding: 14px 18px; border: 1px solid var(--line); background: #edf2ec; border-radius: 7px; }
-  #uploadArea h2,.dataset-title { font-size: 20px; }
+  .scan-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; max-width: 100%; overflow-wrap: anywhere; }
+  #dataset { font-weight: 600; }
+  .scan-summary:has(#dataset:empty) { display: none; }
+  #uploadArea h2, #datasetHeading { font-size: 20px; }
+  #uploadMessage:empty { margin: 0; }
+  @media (min-width: 1000px) {
+    #uploadArea { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; }
+    #uploadHeading, #uploadFormats { grid-column: 1; }
+    #uploadArea .upload-actions { grid-column: 2; grid-row: 1 / 3; align-self: center; justify-content: flex-end; max-width: 36em; margin: 0; }
+    #fileSelection { overflow-wrap: anywhere; min-width: 0; }
+    #uploadArea details, #uploadMessage, #progressUpload { grid-column: 1 / -1; }
+  }
   .upload-actions,.file-options,.data-label { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
   .upload-actions { margin:12px 0 6px; }
   .file-action { position:relative; cursor:pointer; display:inline-flex; align-items:center; min-height:36px; font-size:13px; padding:6px 13px; border:1px solid #aabcb1; border-radius:5px; background:#fff; }
@@ -166,6 +177,7 @@
 <main>
   <header>
     <h1>磁共振数据处理与三维重建</h1>
+    <div class="scan-summary"><span id="dataset"></span><span class="meta" id="acquisition"></span></div>
   </header>
   <section id="uploadArea" aria-labelledby="uploadHeading">
     <h2 id="uploadHeading">导入实验数据</h2>
@@ -186,19 +198,6 @@
     </details>
     <p class="hint" id="uploadMessage" role="status" aria-live="polite" aria-atomic="true"></p>
     <progress id="progressUpload" aria-label="数据处理进度" hidden></progress>
-  </section>
-  <section class="section" id="datasetSection" aria-labelledby="dataset">
-    <div class="pane-head"><h2 class="dataset-title" id="dataset">当前数据集</h2><span class="meta" id="acquisition"></span></div>
-    <p class="dataset-caption" id="acqMeta"></p>
-    <div class="data-grid">
-      <figure class="data-card" id="kCard" hidden><figcaption>K 空间幅度</figcaption><canvas id="kData" aria-label="原始 K 空间对数幅度"></canvas>
-        <div class="data-controls"><div class="data-label"><label for="kIndex" id="kAxisLabel">kz 编码平面</label><output id="kRead" for="kIndex"></output></div>
-          <input type="range" id="kIndex" min="0" step="1"><p class="dataset-caption" id="kLegend"></p></div></figure>
-      <figure class="data-card"><figcaption id="spatialTitle">空间域幅度图</figcaption><canvas id="spatialData" aria-label="空间域原始网格图像"></canvas>
-        <div class="data-controls"><div class="data-label"><label for="dataIndex">空间层 z</label><output id="dataRead" for="dataIndex"></output></div>
-          <input type="range" id="dataIndex" min="0" step="1"><button type="button" id="dataCrop" aria-pressed="false">放大样品区</button> <button type="button" id="useLayer">在三维剖面中查看此层</button></div></figure>
-    </div>
-    <p id="processNote" class="dataset-caption"></p>
   </section>
   <div id="volumeTools">
   <div class="viewer-panels">
@@ -281,6 +280,19 @@
   </div>
   <p class="footer" id="zRef"></p>
   </div>
+  <section class="section" id="datasetSection" aria-labelledby="datasetHeading">
+    <h2 id="datasetHeading">采集数据与重建切片</h2>
+    <p class="dataset-caption" id="acqMeta"></p>
+    <div class="data-grid">
+      <figure class="data-card" id="kCard" hidden><figcaption>K 空间幅度</figcaption><canvas id="kData" aria-label="原始 K 空间对数幅度"></canvas>
+        <div class="data-controls"><div class="data-label"><label for="kIndex" id="kAxisLabel">kz 编码平面</label><output id="kRead" for="kIndex"></output></div>
+          <input type="range" id="kIndex" min="0" step="1"><p class="dataset-caption" id="kLegend"></p></div></figure>
+      <figure class="data-card"><figcaption id="spatialTitle">空间域幅度图</figcaption><canvas id="spatialData" aria-label="空间域原始网格图像"></canvas>
+        <div class="data-controls"><div class="data-label"><label for="dataIndex">空间层 z</label><output id="dataRead" for="dataIndex"></output></div>
+          <input type="range" id="dataIndex" min="0" step="1"><button type="button" id="dataCrop" aria-pressed="false">放大样品区</button> <button type="button" id="useLayer">在三维剖面中查看此层</button></div></figure>
+    </div>
+    <p id="processNote" class="dataset-caption"></p>
+  </section>
   <section class="section" aria-labelledby="downloadsHeading">
     <h2 id="downloadsHeading">下载数据与工具</h2>
     <nav class="anchors" aria-label="下载文件">
