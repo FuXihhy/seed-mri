@@ -813,7 +813,7 @@ function update(fast=false, keepNumber=false){
   const label=exact?layerName+'中心':'第 '+(at.low+1)+'–'+(at.high+1)+' 层间插值';
   el('nearestLabel').textContent=nearest;
   el('zLabel').textContent='z = '+fmtZ(state.z)+' '+unit+' · '+label;
-  el('sliceOffset').textContent=label;
+  el('sliceOffset').textContent=exact?'第 '+(at.nearest+1)+' / '+depth+' 层':label;
   el('volHeading').textContent=isolatedFit()?'黄豆拟合外形':'三维视图';
   el('fitHelp').textContent=isolatedFit()?'光滑表面表示多层拟合的几何形状。取消勾选可对照实测信号。':'拖动旋转，滚轮缩放。青框标出所选横截面。';
   slider.value=state.z;
