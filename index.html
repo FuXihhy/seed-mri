@@ -53,11 +53,6 @@
   .view-notes { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
   .fit-toggle { display: inline-flex; align-items: center; min-height: 44px; gap: 7px; font-size: 13px; color: var(--ink); cursor: pointer; }
   .fit-toggle input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
-  #objectDetail { margin-top: 6px; }
-  #objectDetail:empty { display: none; }
-  #objectLayers { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 5px; }
-  #objectLayers button { min-height: 27px; padding: 2px 8px; font-size: 12px; }
-  #objectLayers button[aria-current="true"] { border-color: var(--accent); background: #e4f0e9; }
   .z-controls { margin-top: 12px; border-block: 1px solid var(--line); padding-block: 10px; }
   .z-controls label { font-size: 14px; font-weight: 600; }
   .precision { gap: 4px; font-size: 12px; }
@@ -74,9 +69,9 @@
   .materials { padding-top: 14px; border-top: 1px solid var(--line); }
   .anchors { display: inline-flex; align-items: center; gap: 12px; }
   .anchors a { color: var(--accent); font-size: 13px; text-underline-offset: 3px; }
-  .material-head, .mat-tools, .locator, .global-opacity, .opacity-cell { display: flex; align-items: center; gap: 8px; }
+  .material-head, .mat-tools, .global-opacity, .opacity-cell { display: flex; align-items: center; gap: 8px; }
   .material-head { justify-content: space-between; flex-wrap: wrap; gap: 8px 18px; }
-  .mat-tools, .locator { flex-wrap: wrap; }
+  .mat-tools { flex-wrap: wrap; }
   select { font: inherit; color: var(--ink); border: 1px solid var(--line); background: #fbfcfa; border-radius: 5px; max-width: 100%; min-width: 0; padding: 5px; }
   select:focus-visible { outline: 3px solid #dd9450; outline-offset: 2px; }
   .material-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 10px; }
@@ -96,12 +91,8 @@
   tr.no-candidate small { font-size: 10px; font-weight: 400; display: block; }
   .opacity-cell { gap: 5px; }
   .opacity-cell output, .global-opacity output { font-size: 12px; min-width: 3.15em; text-align: right; font-variant-numeric: tabular-nums; }
-  .global-opacity { margin-top: 14px; }
   .global-opacity input { max-width: 145px; }
   .global-opacity label { white-space: nowrap; }
-  .locator label { font-size: 14px; font-weight: 650; }
-  #candidateLocation { flex: 1 1 160px; }
-  #candidateInfo { margin-top: 10px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   .viewer-images, .viewer-settings { display: grid; align-content: start; min-width: 0; }
   .viewer-images { gap: 18px; }
@@ -296,10 +287,6 @@
               </table>
             </fieldset>
             <div>
-              <div class="locator"><label for="candidateLocation">定位颗粒候选</label><select id="candidateLocation"><option value="">选择候选…</option></select></div>
-              <p id="objectDetail" aria-live="polite"></p>
-              <div id="objectLayers" role="group" aria-label="查看这颗粒的相邻切面" hidden></div>
-              <p id="candidateInfo"></p>
               <div class="global-opacity"><label for="globalOpacity">整体不透明度</label><input id="globalOpacity" type="range" min="0" max="100" value="100"><output id="globalOpacityVal" for="globalOpacity">100%</output></div>
               <p class="hint">反相在当前灰度窗内反转亮暗。点击横截面可读取原始信号和候选类别。</p>
             </div>
@@ -378,7 +365,7 @@ const sampleBox = config.viewBox || fullBox;
 const initial = clamp(config.initialIndex ?? Math.floor((depth - 1) / 2), 0, last);
 const state = {z: centers[initial], upper: initialHigh, yaw: -.34, elevation: .77, zoom: 1,
                cut: true, box: sampleBox, marker: null, colored: candidates.counts.slice(1).some(n => n > 0),
-               globalOpacity: 1, selected: null, followObject: false, focusFit: null};
+               globalOpacity: 1, selected: null, focusFit: null};
 
 // At equal physical distances the lower (first) slice is the nearest.
 function locate(z) {
@@ -810,41 +797,14 @@ function update(fast=false, keepNumber=false){
     const offset=at.nearest*planeSize+row*width+col, material=labels[offset];
     const id=instances[offset];
     el('markerText').textContent='标记点'+(exact?(isFID?'重建幅度 ':'采集灰度 '):'插值灰度 ')+signalText(signal)+'（第 '+(row+1)+' 行，第 '+(col+1)+' 列） · '+classNames[material]+(id?' #'+id:'')+'。';
-  }else el('markerText').textContent=state.followObject?'选中颗粒在最近采集层没有标记体素。':'点击横截面，可在两幅图上标记同一位置。';
+  }else el('markerText').textContent='点击横截面，可在两幅图上标记同一位置。';
   syncMaterialControls();
-  updateObjectSteps(at.nearest);
   drawPlane();scheduleVolume(fast);
-}
-const objectSliceMarkers = new Map();
-function followOnLayer(k) {
-  if(!state.followObject || state.selected==null)return;
-  const p=locations[state.selected], offset=k*planeSize;
-  const key=p.material+'-'+p.objectId+'-'+k;
-  if(!objectSliceMarkers.has(key)){
-    const pixels=[];
-    let sumRow=0,sumCol=0;
-    for(let i=0;i<planeSize;i++){
-      if(labels[offset+i]!==p.material || instances[offset+i]!==p.objectId)continue;
-      const r=Math.floor(i/width),c=i%width;
-      pixels.push(i);sumRow+=r;sumCol+=c;
-    }
-    let marker=null,best=Infinity;
-    if(pixels.length){
-      const rc=sumRow/pixels.length,cc=sumCol/pixels.length;
-      for(const i of pixels){
-        const row=Math.floor(i/width),col=i%width;
-        const dist=((row-rc)*dy)**2+((col-cc)*dx)**2;
-        if(dist<best){marker={row,col};best=dist;}
-      }
-    }
-    objectSliceMarkers.set(key,marker);
-  }
-  state.marker=objectSliceMarkers.get(key);
 }
 function setZ(z,keepNumber=false){
   if(!Number.isFinite(z))return;
   state.z=clamp(z,0,endZ);state.cut=true;
-  followOnLayer(locate(state.z).nearest);update(true,keepNumber);
+  update(true,keepNumber);
 }
 function stepPlane(direction){
   const at=locate(state.z);
@@ -883,7 +843,7 @@ function resetCamera(){state.yaw=-.34;state.elevation=.77;state.zoom=1;scheduleV
 el('homeCam').onclick=resetCamera;
 el('landmark').onclick=()=>{
   const m=config.landmark;if(!m)return;
-  selectObject(null);
+  state.selected=null;
   state.marker={row:m.row,col:m.col};state.box=sampleBox;resetCamera();setZ(centers[m.index]);
 };
 raw.addEventListener('click',event=>{
@@ -893,7 +853,7 @@ raw.addEventListener('click',event=>{
   const [top,bottom,left,right]=state.box;
   state.marker={row:top+Math.floor(b*(bottom-top)),col:left+Math.floor(a*(right-left))};
   const offset=locate(state.z).nearest*planeSize+state.marker.row*width+state.marker.col;
-  selectObject(pointById.get(labels[offset]+'-'+instances[offset]) ?? null);
+  state.selected=pointById.get(labels[offset]+'-'+instances[offset]) ?? null;
   state.cut=true;update();
 });
 raw.addEventListener('keydown',event=>{
@@ -965,68 +925,8 @@ for (const material of items) {
   opacity.oninput=()=>{classOpacity[material]=opacity.valueAsNumber/100;val.textContent=opacity.value+'%';update(true)};
   wrap.append(opacity,val);cell.append(wrap);
 }
-const available = candidates.counts.slice(1).some(n=>n>0);
-const selector=el('candidateLocation');
-const locationGroups = [
-  {label:'黄豆 · 三维拟合', matches:p=>p.material===2},
-  {label:'芝麻 · 跨层轨迹候选', matches:p=>p.material===1 && p.supportIndices.length>1},
-  {label:'芝麻 · 单层定位', matches:p=>p.material===1 && p.supportIndices.length===1}
-];
-for(const section of locationGroups){
-  const group=document.createElement('optgroup');group.label=section.label;
-  locations.forEach((p,index)=>{
-    if(!section.matches(p))return;
-    const option=document.createElement('option');option.value=index;
-    const extent=p.firstIndex===p.lastIndex ? '' : '第 '+(p.firstIndex+1)+'–'+(p.lastIndex+1)+' 层 · ';
-    option.textContent=classNames[p.material]+' #'+p.objectId+' · '+extent+'定位于第 '+(p.index+1)+' 层，行 '+(p.row+1)+' 列 '+(p.col+1);
-    group.append(option);
-  });
-  if(group.children.length)selector.append(group);
-}
-selector.disabled=!locations.length;
-el('candidateInfo').textContent=available?'芝麻编号对应候选区域。密集处的跨层对应可能有歧义，编号不适合用于计数。两幅图中的黄豆轮廓均为多层拟合结果。':(unit==='体素'?'当前数据未提供毫米标定。可在导入设置中填写三轴视野，再由本机服务识别候选。':'当前数据没有可定位的颗粒候选。');
-if(config.seedAnalysisNote)el('candidateInfo').textContent+=' '+config.seedAnalysisNote;
 el('fitToggle').hidden=!soyModels.length;
 el('fitOverlay').onchange=()=>update(true);
-function selectObject(index,follow=false){
-  state.followObject=follow;state.selected=index;selector.value=index==null?'':String(index);
-  const point=index==null?null:locations[index];
-  const box=el('objectLayers');box.replaceChildren();box.hidden=!point;
-  if(!point){el('objectDetail').textContent='';return;}
-  const first=point.firstIndex ?? point.index, lastIndex=point.lastIndex ?? point.index;
-  const support=point.supportIndices || [], estimated=point.estimatedIndices || [];
-  const parts=[classNames[point.material]+' #'+point.objectId];
-  if(unit==='mm' && point.material===2 && point.radiiMm?.length===3)
-    parts.push('拟合全轴长约 '+point.radiiMm.map(r=>fmt(2*r,1)).join(' × ')+' mm');
-  if(support.length)parts.push('信号支持第 '+support.map(n=>n+1).join('、')+' 层');
-  if(estimated.length)parts.push('模型估计第 '+estimated.map(n=>n+1).join('、')+' 层');
-  if(point.evidence && typeof point.evidence==='string')parts.push(point.evidence.trim().replace(/[。；;.]+$/u,''));
-  el('objectDetail').textContent=parts.join('。')+'。';
-  for(let k=first;k<=lastIndex;k++){
-    const button=document.createElement('button');button.type='button';button.dataset.index=k;
-    const suffix=estimated.includes(k)?'（估计）':'';
-    button.textContent='第 '+(k+1)+' 层'+suffix;
-    button.onclick=()=>{state.followObject=true;setZ(centers[k]);};
-    box.append(button);
-  }
-}
-function updateObjectSteps(nearest){
-  if(state.selected==null)return;
-  for(const b of el('objectLayers').children)
-    b.setAttribute('aria-current',String(Number(b.dataset.index)===nearest));
-}
-function locateObject(index){
-  selectObject(index,true);
-  const point=locations[index];state.marker={row:point.row,col:point.col};
-  const [r0,r1,c0,c1]=sampleBox;
-  state.box=point.row>=r0&&point.row<r1&&point.col>=c0&&point.col<c1?sampleBox:fullBox;
-  state.z=centers[point.index];state.cut=true;resetCamera();
-  update();
-}
-selector.onchange=()=>{
-  if(selector.value===''){selectObject(null);return;}
-  locateObject(Number(selector.value));
-};
 function syncMaterialControls() {
   el('materialMode').setAttribute('aria-pressed',String(state.colored));
   el('originalMode').setAttribute('aria-pressed',String(!state.colored));
