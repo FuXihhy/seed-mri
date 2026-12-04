@@ -100,7 +100,7 @@
   .general-controls, .viewer-settings > .materials { min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 7px; background: #fbfcf8; }
   .viewer-panels h3 { margin: 0; font-size: 16px; font-weight: 650; }
   #reconstructionHeading { font-size: 20px; }
-  .setting-group + .setting-group { margin-top: 14px; padding-top: 14px; }
+  .setting-group + .setting-group { margin-top: 6px; padding-top: 0; }
   .mode-fit-row, .mode-fit-primary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
   .mode-fit-primary { gap: 8px; }
   .mode-fit-primary button, .mode-fit-row .fit-toggle { white-space: nowrap; }
@@ -178,6 +178,7 @@
   .viewer-images canvas { position: absolute; inset: 0; }
   @media (min-width: 760px) {
     .viewer-images, .viewer-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .viewer-settings { align-items: stretch; }
     .viewer-images { grid-template-rows: auto auto auto; row-gap: 0; }
     .viewer-images > .pane { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; }
   }
