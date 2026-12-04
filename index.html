@@ -101,10 +101,14 @@
   .viewer-panels h3 { margin: 0; font-size: 16px; font-weight: 650; }
   #reconstructionHeading { font-size: 20px; }
   .setting-group + .setting-group { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
-  .setting-group > .switches { display: inline-flex; margin-top: 8px; }
-  .display-range { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .display-range .window { justify-content: flex-start; flex: 1 1 100%; }
-  .display-range .window input { flex: 1; max-width: none; }
+  .mode-fit-row, .mode-fit-primary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+  .mode-fit-primary { gap: 8px; }
+  .mode-fit-primary button, .mode-fit-row .fit-toggle { white-space: nowrap; }
+  .display-adjustments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 8px; }
+  .display-adjustments > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; min-width: 0; margin: 0; }
+  .display-adjustments label { grid-column: 1; grid-row: 1; font-size: 13px; }
+  .display-adjustments output { grid-column: 2; grid-row: 1; }
+  .display-adjustments input { grid-column: 1 / -1; grid-row: 2; max-width: none; }
   .viewer-settings .z-controls { margin: 0; border: 0; padding: 8px 0 0; }
   .viewer-settings .view-notes { margin-bottom: 8px; }
   .viewer-settings .view-notes .hint { margin: 0; }
@@ -179,7 +183,6 @@
   }
   .preparing-images :is(#datasetSection, #volumeTools) { visibility: hidden; }
   #startupStatus { margin-top: 18px; color: var(--muted); font-size: 14px; }
-  .fit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
   .slice-labels { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
   .z-controls .axis-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 400; min-height: 44px; cursor: pointer; }
   .axis-toggle input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
@@ -258,9 +261,9 @@
                 <label for="slice">沿 z 轴移动剖面</label>
                 <label class="axis-toggle" for="reverseZ"><input id="reverseZ" type="checkbox">反转 z 轴</label>
               </div>
-              <div class="precision"><label class="small" for="zNumber">z</label><input type="number" id="zNumber" step="any" inputmode="decimal" aria-describedby="zRef"><span id="zUnit"></span></div>
+              <div class="precision"><label class="small" for="zNumber">z</label><input type="number" id="zNumber" step="any" inputmode="decimal"><span id="zUnit"></span></div>
             </div>
-            <input id="slice" type="range" step="any" aria-describedby="zRef">
+            <input id="slice" type="range" step="any">
             <div class="range-ends"><span id="zZero"></span><span id="extent"></span></div>
             <div class="controls-row">
               <button id="prev" aria-label="上一层">← 上一层</button>
@@ -268,23 +271,24 @@
               <button id="snap">吸附到最近层</button>
             </div>
           </div>
-          <p class="hint" id="zRef"></p>
         </section>
         <section class="setting-group" aria-label="图像与拟合显示">
-          <div class="switches" role="group" aria-label="体显示方式">
-            <button id="cutMode" aria-pressed="true">剖至当前位置</button>
-            <button id="wholeMode" aria-pressed="false">完整样品</button>
-          </div>
-          <div class="fit-actions">
-            <button type="button" id="runFit">生成黄豆拟合</button>
+          <div class="mode-fit-row">
+            <div class="mode-fit-primary">
+              <div class="switches" role="group" aria-label="体显示方式">
+                <button id="cutMode" aria-pressed="true">剖至当前位置</button>
+                <button id="wholeMode" aria-pressed="false">完整样品</button>
+              </div>
+              <button type="button" id="runFit">生成黄豆拟合</button>
+            </div>
             <label class="fit-toggle" id="fitToggle" for="fitOverlay"><input id="fitOverlay" type="checkbox" aria-describedby="fitStatus"><span>显示黄豆拟合外形</span></label>
           </div>
           <p class="hint" id="fitStatus" role="status" aria-live="polite"></p>
-          <div class="display-range">
-            <button id="landmark" hidden></button>
+          <button id="landmark" hidden></button>
+          <div class="display-adjustments">
             <div class="window"><label for="win">灰度窗上限</label><input id="win" type="range"><output id="winVal" for="win"></output></div>
+            <div class="global-opacity"><label for="globalOpacity">整体不透明度</label><input id="globalOpacity" type="range" min="0" max="100" value="100"><output id="globalOpacityVal" for="globalOpacity">100%</output></div>
           </div>
-          <div class="global-opacity"><label for="globalOpacity">整体不透明度</label><input id="globalOpacity" type="range" min="0" max="100" value="100"><output id="globalOpacityVal" for="globalOpacity">100%</output></div>
         </section>
       </div>
         <section class="materials" id="seedControls" aria-labelledby="materialsHeading">
@@ -849,8 +853,6 @@ win.min=windowLow+range*.35; win.max=windowLow+range*1.8; win.step='any'; win.va
 el('extent').textContent=fmtZ(endZ)+' '+unit;el('zZero').textContent='0 '+unit;el('zUnit').textContent=unit;
 el('dataset').textContent=config.title || '磁共振体数据';
 el('acquisition').textContent=[config.sequence,depth+' 层',width+' × '+height+' px'].filter(Boolean).join(' · ');
-el('zRef').textContent='z 从'+(reverseZ?'末层':'第一层')+'中心计起，相邻'+layerName+'之间线性插值，层号沿用原始数据编号。';
-if(config.thickness&&unit==='mm') el('zRef').textContent+=' 层厚 '+fmt(config.thickness,3)+' mm。';
 el('landmark').hidden=!config.landmark;
 if(config.landmark) el('landmark').textContent=config.landmark.label || '定位标记点';
 function update(fast=false, keepNumber=false){
