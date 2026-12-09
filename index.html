@@ -104,6 +104,11 @@
   .mode-fit-row, .mode-fit-primary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
   .mode-fit-primary { gap: 8px; }
   .mode-fit-primary button, .mode-fit-row .fit-toggle { white-space: nowrap; }
+  #classificationStart { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+  #classificationProgress { width:160px; height:8px; accent-color:var(--accent); }
+  .denoise-strength { display:flex; align-items:center; gap:6px; font-size:12px; }
+  .denoise-strength input { width:90px; }
+  .denoise-strength output { min-width:2em; }
   .display-adjustments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 8px; }
   .display-adjustments > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; min-width: 0; margin: 0; }
   .display-adjustments label { grid-column: 1; grid-row: 1; font-size: 13px; }
@@ -284,7 +289,8 @@
               <button type="button" id="runFit">生成黄豆拟合</button>
             </div>
             <label class="fit-toggle" id="fitToggle" for="fitOverlay"><input id="fitOverlay" type="checkbox" aria-describedby="fitStatus"><span>显示黄豆拟合外形</span></label>
-            <label class="fit-toggle" for="denoiseToggle" title="轻度三维双边去噪，仅影响显示，关闭恢复原始重建"><input id="denoiseToggle" type="checkbox"><span>去噪</span></label>
+            <label class="fit-toggle" for="denoiseToggle" title="边缘保留去噪，仅影响显示，关闭恢复原始重建"><input id="denoiseToggle" type="checkbox"><span>去噪</span></label>
+            <label class="denoise-strength" for="denoiseStrength">强度 <input id="denoiseStrength" type="range" min="0" max="100" step="5" value="50"><output id="denoiseStrengthVal">50</output></label>
             <span class="hint" id="denoiseStatus" role="status" aria-live="polite"></span>
           </div>
           <p class="hint" id="fitStatus" role="status" aria-live="polite"></p>
@@ -295,7 +301,9 @@
           </div>
         </section>
       </div>
-        <section class="materials" id="seedControls" aria-labelledby="materialsHeading">
+        <section class="materials" id="seedControls" aria-label="物质分类">
+          <div id="classificationStart"><button type="button" id="runClassify">分类</button><progress id="classificationProgress" hidden aria-label="分类进度"></progress><span class="hint" id="classifyStatus" role="status"></span></div>
+          <div id="classificationControls" hidden>
           <div class="material-head">
             <h3 id="materialsHeading">物质候选</h3>
             <div class="switches" role="group" aria-label="图像映射">
@@ -321,6 +329,7 @@
               <p class="hint">反相在当前灰度窗内反转亮暗。点击横截面可读取原始信号和候选类别。</p>
             </div>
           </div>
+          </div>
         </section>
       </div>
     </div>
@@ -335,8 +344,282 @@
   </section>
 </main>
 <script id="acquisitionMetadata" type="application/json">{"6d5b236ed2173f892cd9abec5c07e6cbb609bbe2f42c2d382292b446236eb4da":{"parameters":{"FovX":90.0,"FovY":90.0,"FovZ":16.0,"SliceThickness":0.533333361,"PhaseEnSteps":192,"FreqEnSteps":256,"PhaseOversamplingNum":10,"SliceOversamplingNum":0,"AcqSlices":30,"Slices":30,"SlabSegments":30,"TR":600.0,"TE":17.93,"Averages":2,"P1":1200.0,"SW":20.0,"FinishTime":"2026-12-02T17:32:10.7264607+08:00","SequenceName":"3DSE4.seq","ScanName":"SE3D","SliceGap":0.0,"ImagePlane":2,"AngleX":0.0,"AngleY":0.0,"AngleZ":0.0,"OffsetX":0.0,"OffsetY":2.0,"OffsetZ":0.0,"SystemParameter":{"SFO1":21.017740021703773,"GyromagneticRatio":42.58}},"source":"SE3D.json","parameterFileSha256":"890d0091b6d5f89980485f06d06f2617d62be801604059a43b74883c2239bb3e"}}</script>
-<script id="config" type="application/json" data-example="true" data-example-src="assets/example-12b1816e75d1.bin" data-example-bytes="6510894">null</script>
+<script id="config" type="application/json" data-example="true" data-example-src="assets/example-53306b8b17dd.bin" data-example-bytes="6511847">null</script>
 <script id="pixels" type="application/octet-stream"></script>
+<script id="complexPixels" type="application/octet-stream"></script>
+<script id="denoiseWorker" type="text/plain">/* Display-only magnitude denoising, after complex Fourier interpolation.
+ * Never modify native image samples or reweight their complex phase.
+ * Self-guided filtering uses O(width*height) box statistics and returns a new
+ * Float32Array. spacingXY is the DISPLAY grid's [dx,dy]; nativeSpacingXY may
+ * specify the source grid (the default assumes the standard 4x display grid).
+ */
+(() => {
+  'use strict';
+  function boxMean(values,width,height,rx,ry,squared=false) {
+    const pitch=width+1,integral=new Float64Array(pitch*(height+1));
+    for(let y=0;y<height;y++){
+      let sum=0;
+      const row=y*width,previous=y*pitch,next=(y+1)*pitch;
+      for(let x=0;x<width;x++){
+        const value=values[row+x];sum+=squared?value*value:value;
+        integral[next+x+1]=integral[previous+x+1]+sum;
+      }
+    }
+    const result=new Float64Array(width*height);
+    for(let y=0;y<height;y++){
+      const top=Math.max(0,y-ry),bottom=Math.min(height,y+ry+1),rows=bottom-top;
+      for(let x=0;x<width;x++){
+        const left=Math.max(0,x-rx),right=Math.min(width,x+rx+1);
+        result[y*width+x]=(integral[bottom*pitch+right]-integral[top*pitch+right]
+          -integral[bottom*pitch+left]+integral[top*pitch+left])/(rows*(right-left));
+      }
+    }
+    return result;
+  }
+  function denoiseDisplayPlane(values,width,height,options={}) {
+    if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>16000000)
+      throw new RangeError('Invalid display denoising dimensions.');
+    if(!values||values.length!==width*height)throw new RangeError('Display values do not match the image dimensions.');
+    const strength=options.strength??50;
+    if(!Number.isFinite(strength)||strength<0||strength>100)throw new RangeError('Display denoising strength must be between 0 and 100.');
+    const spacing=options.spacingXY??[1,1];
+    const nativeSpacing=options.nativeSpacingXY??spacing.map(value=>4*value);
+    for(const pair of [spacing,nativeSpacing])if(!Array.isArray(pair)||pair.length!==2||pair.some(value=>!Number.isFinite(value)||value<=0))
+      throw new RangeError('Display denoising spacing must contain two positive values.');
+    let minimum=Infinity,maximum=-Infinity;
+    for(let i=0;i<values.length;i++){
+      const value=values[i];
+      if(!Number.isFinite(value))throw new RangeError('Display values contain a non-finite sample.');
+      minimum=Math.min(minimum,value);maximum=Math.max(maximum,value);
+    }
+    if(strength===0||minimum===maximum)return new Float32Array(values);
+    let signalScale=options.signalScale;
+    if(signalScale===undefined){
+      const sample=[],stride=Math.max(1,Math.ceil(values.length/60000));
+      for(let i=0;i<values.length;i+=stride)sample.push(values[i]);
+      sample.sort((a,b)=>a-b);
+      signalScale=sample[Math.floor((sample.length-1)*.999)]-sample[Math.floor((sample.length-1)*.1)];
+    }
+    const noiseSigma=options.noiseSigma??0;
+    if(!Number.isFinite(signalScale)||signalScale<0||!Number.isFinite(noiseSigma)||noiseSigma<0)
+      throw new RangeError('Display denoising scales must be finite and nonnegative.');
+    const amount=strength/100;
+    // Use one volume-wide contrast/noise scale when the caller supplies it.
+    // The contrast term controls intentional texture smoothing, not inferred SNR.
+    const rangeSigma=Math.max((1+3*amount)*noiseSigma,(.03+.14*amount)*signalScale);
+    if(!(rangeSigma>0))return new Float32Array(values);
+    const radiusPhysical=Math.min(...nativeSpacing)*(.75+1.25*amount);
+    const rx=Math.min(width-1,Math.max(1,Math.ceil(radiusPhysical/spacing[0])));
+    const ry=Math.min(height-1,Math.max(1,Math.ceil(radiusPhysical/spacing[1])));
+    const mean=boxMean(values,width,height,rx,ry),coefficient=boxMean(values,width,height,rx,ry,true);
+    const noiseRange=(1+3*amount)*noiseSigma,localContrastFactor=.05+.15*amount;
+    for(let i=0;i<values.length;i++){
+      const variance=Math.max(0,coefficient[i]-mean[i]*mean[i]);
+      // Weak-signal slices must not be flattened by a scale set by the bright
+      // middle slices. Reduce regularization locally without changing the guide.
+      const localRange=Math.min(rangeSigma,noiseRange+localContrastFactor*Math.abs(mean[i]));
+      const epsilon=localRange*localRange;
+      const a=variance+epsilon>0?variance/(variance+epsilon):1;
+      coefficient[i]=a;mean[i]*=1-a;
+    }
+    const meanA=boxMean(coefficient,width,height,rx,ry),meanB=boxMean(mean,width,height,rx,ry);
+    const blend=Math.min(1,.4+1.2*amount),output=new Float32Array(values.length);
+    for(let i=0;i<values.length;i++){
+      const filtered=meanA[i]*values[i]+meanB[i];
+      output[i]=values[i]+blend*(filtered-values[i]);
+    }
+    return output;
+  }
+  globalThis.denoiseDisplayPlane=denoiseDisplayPlane;
+})();
+</script>
+<script id="fourierWorker" type="text/plain">/* Complete-complex-plane Fourier interpolation for display, never raw mutation.
+ * Both input arrays use the native image's corrected complex phase and display
+ * origin. FFT zero filling is XY-only. The frequency phase ramp aligns output
+ * pixel centres to (j + .5) / factor - .5 in native sample coordinates.
+ */
+(() => {
+  'use strict';
+  const plans = new Map();
+  function radixPlan(n) {
+    const reverse = new Uint32Array(n), cosine = new Float64Array(n/2), sine = new Float64Array(n/2);
+    for (let i=1;i<n;i++) reverse[i]=(reverse[i>>1]>>1)|((i&1)*(n>>1));
+    for (let i=0;i<n/2;i++) {cosine[i]=Math.cos(2*Math.PI*i/n);sine[i]=Math.sin(2*Math.PI*i/n);}
+    return (re,im,sign) => {
+      for(let i=1;i<n;i++) {const j=reverse[i];if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t;}}
+      for(let size=2;size<=n;size*=2) {
+        const half=size/2,step=n/size;
+        for(let i=0;i<n;i+=size)for(let j=0;j<half;j++) {
+          const a=i+j,b=a+half,c=cosine[j*step],s=sign*sine[j*step];
+          const r=c*re[b]-s*im[b],q=s*re[b]+c*im[b];
+          re[b]=re[a]-r;im[b]=im[a]-q;re[a]+=r;im[a]+=q;
+        }
+      }
+    };
+  }
+  function linePlan(n) {
+    if(plans.has(n))return plans.get(n);
+    const power=(n&(n-1))===0;let m=n;
+    if(!power){m=1;while(m<2*n-1)m*=2;}
+    const radix=radixPlan(m),ar=new Float64Array(m),ai=new Float64Array(m);
+    const c=new Float64Array(n),s=new Float64Array(n),br=new Float64Array(m),bi=new Float64Array(m);
+    if(!power){
+      for(let i=0;i<n;i++){
+        const angle=Math.PI*((i*i)%(2*n))/n;c[i]=Math.cos(angle);s[i]=Math.sin(angle);
+        br[i]=c[i];bi[i]=-s[i];if(i){br[m-i]=c[i];bi[m-i]=-s[i];}
+      }
+      radix(br,bi,-1);
+    }
+    const transform=(re,im,start,stride,forward=false)=>{
+      const sign=forward?-1:1;
+      if(power){
+        for(let i=0,j=start;i<n;i++,j+=stride){ar[i]=re[j];ai[i]=im[j]*sign;}
+        radix(ar,ai,1);
+        const scale=forward?1:1/n;
+        for(let i=0,j=start;i<n;i++,j+=stride){re[j]=ar[i]*scale;im[j]=ai[i]*scale*sign;}
+        return;
+      }
+      ar.fill(0,n);ai.fill(0,n);
+      for(let i=0,j=start;i<n;i++,j+=stride){
+        const imaginary=im[j]*sign;
+        ar[i]=re[j]*c[i]-imaginary*s[i];ai[i]=re[j]*s[i]+imaginary*c[i];
+      }
+      radix(ar,ai,-1);
+      for(let i=0;i<m;i++){const r=ar[i]*br[i]-ai[i]*bi[i];ai[i]=ar[i]*bi[i]+ai[i]*br[i];ar[i]=r;}
+      radix(ar,ai,1);
+      const scale=forward?1/m:1/(m*n);
+      for(let i=0,j=start;i<n;i++,j+=stride){
+        re[j]=(ar[i]*c[i]-ai[i]*s[i])*scale;
+        im[j]=(ar[i]*s[i]+ai[i]*c[i])*scale*sign;
+      }
+    };
+    if(plans.size>=8)plans.delete(plans.keys().next().value);
+    plans.set(n,transform);return transform;
+  }
+  function fourierDisplayPlane(real,imag,srcW,srcH,factor=4) {
+    if(!Number.isInteger(srcW)||!Number.isInteger(srcH)||srcW<2||srcH<2||
+       !Number.isInteger(factor)||factor<1||factor>8)throw new RangeError('Invalid Fourier display dimensions or factor.');
+    const size=srcW*srcH,width=srcW*factor,height=srcH*factor;
+    if(width*height>16000000)throw new RangeError('Fourier display exceeds 16 million pixels.');
+    if(!real||!imag||real.length!==size||imag.length!==size)throw new RangeError('Complex display arrays do not match the complete source plane.');
+    const re=new Float64Array(real),im=new Float64Array(imag);
+    for(let i=0;i<size;i++)if(!Number.isFinite(re[i])||!Number.isFinite(im[i]))throw new RangeError('Complex display data contain non-finite samples.');
+    const x=linePlan(srcW),y=linePlan(srcH);
+    for(let row=0;row<srcH;row++)x(re,im,row*srcW,1,true);
+    for(let col=0;col<srcW;col++)y(re,im,col,srcW,true);
+    const paddedRe=new Float64Array(width*height),paddedIm=new Float64Array(width*height);
+    const delta=(1/factor-1)/2,scale=factor*factor;
+    const phaseCos=new Float64Array(srcW),phaseSin=new Float64Array(srcW),targetX=new Uint32Array(srcW);
+    for(let col=0;col<srcW;col++){
+      const frequency=col<Math.ceil(srcW/2)?col:col-srcW;
+      targetX[col]=frequency<0?frequency+width:frequency;
+      const phase=2*Math.PI*delta*frequency/srcW;phaseCos[col]=Math.cos(phase);phaseSin[col]=Math.sin(phase);
+    }
+    for(let row=0;row<srcH;row++){
+      const frequency=row<Math.ceil(srcH/2)?row:row-srcH;
+      const targetRow=(frequency<0?frequency+height:frequency)*width;
+      const phase=2*Math.PI*delta*frequency/srcH,cy=Math.cos(phase),sy=Math.sin(phase);
+      for(let col=0;col<srcW;col++){
+        const i=row*srcW+col,j=targetRow+targetX[col];
+        const c=cy*phaseCos[col]-sy*phaseSin[col],s=sy*phaseCos[col]+cy*phaseSin[col];
+        paddedRe[j]=(re[i]*c-im[i]*s)*scale;paddedIm[j]=(re[i]*s+im[i]*c)*scale;
+      }
+    }
+    const xx=linePlan(width),yy=linePlan(height);
+    for(let row=0;row<height;row++)xx(paddedRe,paddedIm,row*width,1);
+    for(let col=0;col<width;col++)yy(paddedRe,paddedIm,col,width);
+    const values=new Float32Array(width*height);
+    for(let i=0;i<values.length;i++)values[i]=Math.hypot(paddedRe[i],paddedIm[i]);
+    return {values,width,height,factor,coordinateConvention:'pixel-centres'};
+  }
+  globalThis.fourierDisplayPlane=fourierDisplayPlane;
+})();
+</script>
+<script>/* Coherent FID slice display. Raw reconstruction and labels stay on native grid. */
+function createSliceDisplay(data,onChange=()=>{}) {
+  const meta=data.config.acquisition?.complexDisplay;
+  if(!meta||(!data.complex&&!meta.layers?.length))return null;
+  const [nz,ny,nx]=data.config.shape,plane=nx*ny;
+  const originals=new Map(),cache=new Map(),pending=new Map(),failures=new Map();
+  let stopped=false,worker=null,workerURL=null,serial=0,running=null;
+  const queue=[];
+  const touch=(map,key,value,limit)=>{map.delete(key);map.set(key,value);while(map.size>limit)map.delete(map.keys().next().value);return value;};
+  const version=()=>data.denoiseEnabled&&(data.denoiseStrength??50)>0?'denoise-'+(data.denoiseRevision||0):'original';
+  const keyFor=k=>version()+':'+k;
+  async function nativeComplex(k){
+    if(data.complex)return data.complex.subarray(k*plane*2,(k+1)*plane*2);
+    if(originals.has(k))return originals.get(k);
+    const layer=meta.layers[k],response=await fetch(layer.url,{cache:'force-cache'});
+    if(!response.ok)throw Error('第 '+(k+1)+' 层复数数据加载失败。');
+    const bytes=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    if(bytes.byteLength!==plane*8)throw Error('复数切片尺寸不符。');
+    const values=new Float32Array(bytes);
+    if(new Uint8Array(new Uint16Array([1]).buffer)[0]!==1){
+      const raw=new Uint8Array(bytes);for(let i=0;i<raw.length;i+=4)raw.subarray(i,i+4).reverse();
+    }
+    return touch(originals,k,values,6);
+  }
+  function startWorker(){
+    if(worker)return;
+    const code=el('fourierWorker').textContent+'\n'+el('denoiseWorker').textContent+`\nself.onmessage=({data})=>{try{const result=data.kind==='denoise'?{values:denoiseDisplayPlane(data.values,data.width,data.height,data.options),width:data.width,height:data.height,factor:4,coordinateConvention:'pixel-centres'}:fourierDisplayPlane(data.re,data.im,data.nx,data.ny,4);self.postMessage({id:data.id,...result},[result.values.buffer]);}catch(error){self.postMessage({id:data.id,error:error.message||String(error)});}};`;
+    workerURL=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));worker=new Worker(workerURL);
+    worker.onmessage=({data:result})=>{
+      const task=running;running=null;
+      if(!task||result.id!==task.id)return;
+      if(result.error)task.reject(Error(result.error));else task.resolve(result);
+      pump();
+    };
+    worker.onerror=event=>{const error=Error(event.message||'傅里叶显示计算失败。');running?.reject(error);running=null;queue.splice(0).forEach(t=>t.reject(error));worker?.terminate();worker=null;URL.revokeObjectURL(workerURL);};
+  }
+  function pump(){
+    if(stopped||running||!queue.length)return;
+    startWorker();running=queue.shift();worker.postMessage(running.message,running.message.kind==='denoise'?[running.message.values.buffer]:[running.message.re.buffer,running.message.im.buffer]);
+  }
+  function compute(message){return new Promise((resolve,reject)=>{const id=++serial;queue.push({id,resolve,reject,message:{id,nx,ny,...message}});pump();});}
+  async function ensure(k,rawOnly=false){
+    if(!Number.isInteger(k)||k<0||k>=nz)throw Error('显示层号超出数据范围。');
+    const key=rawOnly?'original:'+k:keyFor(k);
+    if(failures.has(key))throw failures.get(key);
+    if(cache.has(key))return cache.get(key);
+    if(pending.has(key))return pending.get(key);
+    const filtered=!rawOnly&&data.denoiseEnabled&&(data.denoiseStrength??50)>0?data.denoisedVox:null;
+    const promise=(async()=>{
+      const reference=filtered?await ensure(k,true):null;
+      if(stopped)throw Error('数据集已切换。');
+      let result;
+      if(reference){
+        const spacing=data.config.spacing,metadata=data.denoiseMetadata||{};
+        result=await compute({kind:'denoise',values:reference.values.slice(),width:reference.width,height:reference.height,
+          options:{strength:data.denoiseStrength??50,spacingXY:[spacing[2]/4,spacing[1]/4],nativeSpacingXY:[spacing[2],spacing[1]],signalScale:metadata.signalScale,noiseSigma:metadata.noiseSigma}});
+      }else{
+        const original=await nativeComplex(k),re=new Float32Array(plane),im=new Float32Array(plane);
+        for(let i=0;i<plane;i++){re[i]=original[2*i];im[i]=original[2*i+1];}
+        result=await compute({re,im});
+      }
+      let peak=0;for(const v of result.values)peak=Math.max(peak,v);
+      result.actualPeak=peak;result.peak=reference?.peak??peak;result.key=key;
+      touch(cache,key,result,10);pending.delete(key);
+      if(!stopped)onChange();return result;
+    })().catch(error=>{pending.delete(key);failures.set(key,error);if(!stopped){data.displayError=error.message;onChange();}throw error;});
+    pending.set(key,promise);return promise;
+  }
+  function get(low,high=low,mix=0,reverse=false){
+    const a=reverse?nz-1-low:low,b=reverse?nz-1-high:high;
+    const first=cache.get(keyFor(a)),second=cache.get(keyFor(b));
+    if(!first)ensure(a).catch(()=>{});if(!second&&b!==a)ensure(b).catch(()=>{});
+    if(!first||!second)return null;
+    if(a===b||mix===0)return first;
+    if(mix===1)return second;
+    const blendKey=first.key+'/'+second.key+'/'+mix;
+    if(get.blend?.key===blendKey)return get.blend;
+    const values=new Float32Array(first.values.length);let peak=0;
+    const originalFirst=cache.get('original:'+a)||first,originalSecond=cache.get('original:'+b)||second;
+    for(let i=0;i<values.length;i++){values[i]=first.values[i]+mix*(second.values[i]-first.values[i]);peak=Math.max(peak,originalFirst.values[i]+mix*(originalSecond.values[i]-originalFirst.values[i]));}
+    return get.blend={...first,key:blendKey,values,peak};
+  }
+  return {ensure,get,get failed(){return failures.size>0;},dispose(){stopped=true;worker?.terminate();if(workerURL)URL.revokeObjectURL(workerURL);const e=Error('数据集已切换。');running?.reject(e);queue.splice(0).forEach(t=>t.reject(e));cache.clear();originals.clear();}};
+}
+</script>
 <script id="seedLabels" type="application/octet-stream"></script>
 <script>/* Display-only, pixel-centred scalar resampling. No windowing or raw mutation.
  * Catmull-Rom is evaluated separably, then each result is bounded by the four
@@ -449,7 +732,12 @@ function decodePage(doc) {
   const kbytes=spectrum?.data?decodeBase64(spectrum.data):null;
   if(kbytes&&kbytes.length!==spectrum.shape.reduce((a,b)=>a*b,1)) throw Error('K 空间显示矩阵不完整。');
   if(spectrum)delete spectrum.data;
-  return {config,vox:new Type(bytes.buffer),labels,kbytes};
+  const complexTag=doc.getElementById('complexPixels');
+  const complexBytes=complexTag?.textContent.trim()?decodeBase64(complexTag.textContent):null;
+  if(complexBytes&&complexBytes.length!==count*8)throw Error('复数显示数据大小不符。');
+  if(complexBytes&&new Uint8Array(new Uint16Array([1]).buffer)[0]!==1)
+    for(let i=0;i<complexBytes.length;i+=4)complexBytes.subarray(i,i+4).reverse();
+  return {config,vox:new Type(bytes.buffer),labels,kbytes,complex:complexBytes?new Float32Array(complexBytes.buffer):null};
 }
 // With unknown FOV keep the z readout in native slice indices. Only a verified
 // reference volume supplies metric ratios for the three-dimensional display.
@@ -495,7 +783,7 @@ function reverseVolumeDisplay(config,vox,labels) {
   if(config.landmark)result.landmark={...config.landmark,index:flip(config.landmark.index)};
   return {config:result,vox:reversePlanes(vox),labels:reversePlanes(labels)};
 }
-function mountVolume(config,vox,labels,reverseZ=false,sourceVox=vox) {
+function mountVolume(config,vox,labels,reverseZ=false,sourceVox=vox,sliceDisplay=null) {
 const denoising=sourceVox!==vox;
 if(reverseZ)({config,vox,labels}=reverseVolumeDisplay(config,vox,labels));
 el('reverseZ').checked=reverseZ;
@@ -566,11 +854,14 @@ function sampleOriginalPlane(index, at) {
   return sourceVox[low]+at.mix*(sourceVox[high]-sourceVox[low]);
 }
 let windowZ = NaN;
+const detailedPlane=at=>sliceDisplay?.get(at.low,at.high,at.mix,reverseZ);
 function currentPlanePeak(at=locate(state.z)) {
+  const detailed=detailedPlane(at);
+  if(detailed){state.windowPeak=detailed.peak;windowZ=state.z;return detailed.peak;}
   if(windowZ!==state.z){
     let peak=0;
     for(let index=0;index<planeSize;index++){
-      const signal=samplePlane(index,at);
+      const signal=sampleOriginalPlane(index,at);
       if(signal>peak)peak=signal;
     }
     state.windowPeak=peak;windowZ=state.z;
@@ -759,11 +1050,14 @@ function drawPlane() {
   const dw=pw/ratio,dh=ph/ratio,x=ox/ratio,y=oy/ratio;
   rawRect={x,y,dw,dh};
   const at = locate(state.z), contrast = 255/(state.upper-windowLow||1);
-  const cacheKey=[state.z,top,bottom,left,right,pw,ph].join(',');
+  const detailed=detailedPlane(at);
+  const cacheKey=[state.z,top,bottom,left,right,pw,ph,detailed?.key||'native'].join(',');
   if(smoothPlaneCache?.key!==cacheKey){
-    const plane=new Float32Array(cols*rows);
-    for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)plane[row*cols+col]=samplePlane((row+top)*width+col+left,at);
-    smoothPlaneCache={key:cacheKey,values:sampleDisplayPlane(plane,cols,rows,pw,ph)};
+    const factor=detailed?.factor||1,sourceCols=cols*factor,sourceRows=rows*factor;
+    const plane=new Float32Array(sourceCols*sourceRows);
+    for(let row=0;row<sourceRows;row++)for(let col=0;col<sourceCols;col++)
+      plane[row*sourceCols+col]=detailed?detailed.values[(row+top*factor)*detailed.width+col+left*factor]:samplePlane((row+top)*width+col+left,at);
+    smoothPlaneCache={key:cacheKey,values:sampleDisplayPlane(plane,sourceCols,sourceRows,pw,ph)};
   }
   const pixels=rawCtx.createImageData(pw,ph),smooth=smoothPlaneCache.values;
   for(let row=0;row<ph;row++){
@@ -797,6 +1091,7 @@ function drawPlane() {
       mark(rawCtx, x+(m.col-left+.5)*dx*scale,y+(m.row-top+.5)*dy*scale);
   }
   drawScale(rawCtx,x+8,y+dh-9,scale,mmW);
+  if(sliceDisplay&&!detailed){rawCtx.fillStyle='#ffffff';rawCtx.font='12px sans-serif';rawCtx.fillText(sliceDisplay.failed?'细节加载失败，显示原始网格':'正在重建本层细节…',x+10,y+20);}
 }
 
 // The shading gradient is measured per mm, including the actual slice intervals.
@@ -859,7 +1154,7 @@ function drawVolume(fast){
   const stepX=vx*step/dx,stepY=-vy*step/dy,stepZ=vz*step;
   const nextCol=width>1?1:0, nextRow=height>1?width:0;
   const maxBaseCol=Math.max(0,width-2),maxBaseRow=Math.max(0,height-2);
-  const at=locate(state.z),contrast=1/(state.upper-windowLow||1);
+  const at=locate(state.z),contrast=1/(state.upper-windowLow||1),capPlane=detailedPlane(at);
   const paletteScale=(paletteEntries-1)/(initialHigh-volumeLow||1);
   const cutContrast=Math.max((threshold-windowLow), (initialHigh-volumeLow)*.025);
   let centerX=w/2,centerY=h/2;
@@ -890,7 +1185,13 @@ function drawVolume(fast){
           const fx=clamp(gx,left,right-1),fy=clamp(gy,top,bottom-1);
           const ix=Math.min(maxBaseCol,Math.floor(fx)),iy=Math.min(maxBaseRow,Math.floor(fy));
           const u=fx-ix,v=fy-iy,p=iy*width+ix;
-          const signal=(1-v)*((1-u)*samplePlane(p,at)+u*samplePlane(p+nextCol,at))
+          let signal;
+          if(capPlane){
+            const px=clamp((fx+.5)*capPlane.factor-.5,0,capPlane.width-1),py=clamp((fy+.5)*capPlane.factor-.5,0,capPlane.height-1);
+            const ax=Math.floor(px),ay=Math.floor(py),bx=Math.min(ax+1,capPlane.width-1),by=Math.min(ay+1,capPlane.height-1),tx=px-ax,ty=py-ay;
+            const a=capPlane.values[ay*capPlane.width+ax],b=capPlane.values[ay*capPlane.width+bx],c=capPlane.values[by*capPlane.width+ax],d=capPlane.values[by*capPlane.width+bx];
+            signal=(1-ty)*(a+tx*(b-a))+ty*(c+tx*(d-c));
+          }else signal=(1-v)*((1-u)*samplePlane(p,at)+u*samplePlane(p+nextCol,at))
                       +v*((1-u)*samplePlane(p+nextRow,at)+u*samplePlane(p+nextRow+nextCol,at));
           const material = labels[at.nearest*planeSize+index];
           const cover = materialOpacity(material) * clamp((signal-windowLow)/cutContrast,0,1);
@@ -1143,8 +1444,8 @@ for (const material of items) {
   opacity.oninput=()=>{classOpacity[material]=opacity.valueAsNumber/100;val.textContent=opacity.value+'%';update(true)};
   wrap.append(opacity,val);cell.append(wrap);
 }
-el('fitOverlay').checked=soyModels.length>0;
-el('seedControls').hidden=!candidates.counts.slice(1).some(n=>n>0);
+el('fitOverlay').checked=false;
+el('seedControls').hidden=false;
 el('fitOverlay').onchange=()=>update(true);
 function syncMaterialControls() {
   el('materialMode').setAttribute('aria-pressed',String(state.colored));
@@ -1176,6 +1477,7 @@ const observer=new ResizeObserver(()=>{drawPlane();scheduleVolume()});observer.o
 update();
 return {
   ready,
+  refreshDisplay(){windowZ=NaN;update();},
   getView(){return {reverseZ,materials:{visible:[...visible],inverted:[...inverted],colors:[...classColors],opacity:[...classOpacity],colored:state.colored,fit:el('fitOverlay').checked,filter:el('filterMode').value},z:state.z,yaw:state.yaw,elevation:state.elevation,zoom:state.zoom,
     upper:state.upper,windowFactor:state.windowFactor,windowPeak:state.windowPeak,cut:state.cut,cropped:state.box===sampleBox,globalOpacity:state.globalOpacity,marker:state.marker?{...state.marker}:null};},
   restoreView(saved){
@@ -1484,7 +1786,7 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
     :geometry?'毫米刻度来自 '+geometry.source+' 的名义采集网格；保留全部过采样数据，完整网格覆盖范围由体素间距计算。'
     :'尚无三轴 FOV，按重建网格显示，坐标为体素；层号未与仪器核对。';
   const cropText=plan.phaseRows===ny?'保留全部相位行':'空间域相位行 '+plan.cropStart+'–'+(plan.cropStart+plan.phaseRows-1)+'（共 '+plan.phaseRows+' 行）';
-  return buildResult(vox,{title:file.name,shape:outputShape,sequence,spacing,thickness:geometry?.sliceThicknessMm,spatialUnit:resolvedFov?'mm':'voxel',
+  const result=buildResult(vox,{title:file.name,shape:outputShape,sequence,spacing,thickness:geometry?.sliceThicknessMm,spatialUnit:resolvedFov?'mm':'voxel',
     zPositions:Array.from({length:nz},(_,z)=>z*spacing[0]),acquisition:{kind:'fid',name:file.name,sha256:fingerprint,
     acquiredShape:[...shape],reconstructedShape:outputShape,fovMm:resolvedFov?[resolvedFov[1],resolvedFov[0]]:undefined,
     fovXYZMm:resolvedFov??undefined,nominalFovXYZMm:geometry?.nominalFovXYZMm,
@@ -1496,6 +1798,22 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
       (plan.outputRows!==plan.phaseRows?'，三次插值至 '+nx+' × '+plan.outputRows:'')+'。'+
       '显示原点从原始 IFFT 第 '+plan.zStart+' 层开始。原始 K 空间保持完整。',
     kspace:{shape:[...shape],axis:is3d?'kz':'slice',floorDb:-60}}},kbytes);
+  // Recover the centered-K-space phase convention before the display roll.
+  // Native magnitude remains exactly the same; these complex samples only
+  // support coherent Fourier interpolation of the displayed cross-section.
+  if(plan.outputRows===plan.phaseRows){
+    const complex=new Float32Array(vox.length*2),mod=(v,n)=>(v%n+n)%n;
+    for(let z=0;z<nz;z++)for(let y=0;y<plan.outputRows;y++)for(let x=0;x<nx;x++){
+      const kz=mod(z+plan.zStart,nz),ry=plan.cropStart+mod(y-plan.yShift,plan.outputRows),rx=mod(x-plan.xShift,nx);
+      const index=kz*plane+ry*nx+rx,output=2*((z*plan.outputRows+y)*nx+x);
+      const angle=-2*Math.PI*(Math.floor(nx/2)*rx/nx+Math.floor(ny/2)*ry/ny+(is3d?Math.floor(nz/2)*kz/nz:0));
+      const c=Math.cos(angle),a=Math.sin(angle);
+      complex[output]=re[index]*c-im[index]*a;complex[output+1]=re[index]*a+im[index]*c;
+    }
+    result.complex=complex;
+    result.config.acquisition.complexDisplay={version:1,shape:[...outputShape],dtype:'complex64-le',layout:'interleaved',coordinateConvention:'native-display-grid'};
+  }
+  return result;
 }
 const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
 const same=(a,b,eps=1e-4)=>a.length===b.length&&a.every((v,i)=>Math.abs(v-b[i])<eps);
@@ -1788,9 +2106,137 @@ function fitBrowserSoybeans(config, vox) {
   return labels;
 }
 
+// Classify only an explicitly requested mixed-seed sample. Physical morphology
+// and neighbouring slices supply evidence; labels never overwrite MR signals.
+function seedSignalLevels(vox,shape) {
+  const [,ny,nx]=shape,step=Math.max(1,Math.ceil(vox.length/180000)),sample=[],edge=[];
+  const quantile=(a,f)=>a[Math.floor((a.length-1)*f)];
+  for(let i=0;i<vox.length;i+=step){const r=Math.floor(i/nx)%ny,c=i%nx,v=vox[i];if(!Number.isFinite(v))continue;sample.push(v);if(r<ny*.1||r>=ny*.9||c<nx*.1||c>=nx*.9)edge.push(v);}
+  if(!edge.length)return null;edge.sort((a,b)=>a-b);const base=quantile(edge,.5),dev=edge.map(v=>Math.abs(v-base)).sort((a,b)=>a-b),sigma=1.4826*quantile(dev,.5);
+  const strong=sample.filter(v=>v>base+6*sigma).sort((a,b)=>a-b);
+  if(strong.length<24)return null;const span=quantile(strong,.9)-base;
+  return span>Math.max(7*sigma,0)?{base,sigma,span,noise:sigma/span}:null;
+}
+function seedGaussianPlane(input,ny,nx,sy,sx) {
+  function kernel(s){if(s<.05)return [1];const radius=Math.min(24,Math.ceil(3*s)),a=Array.from({length:2*radius+1},(_,i)=>Math.exp(-.5*((i-radius)/s)**2)),sum=a.reduce((a,b)=>a+b,0);return a.map(v=>v/sum);}
+  const kx=kernel(sx),ky=kernel(sy),rx=(kx.length-1)/2,ry=(ky.length-1)/2,temp=new Float32Array(input.length),out=new Float32Array(input.length);
+  for(let r=0;r<ny;r++)for(let c=0;c<nx;c++){let value=0;for(let j=-rx;j<=rx;j++)value+=kx[j+rx]*input[r*nx+Math.max(0,Math.min(nx-1,c+j))];temp[r*nx+c]=value;}
+  for(let r=0;r<ny;r++)for(let c=0;c<nx;c++){let value=0;for(let j=-ry;j<=ry;j++)value+=ky[j+ry]*temp[Math.max(0,Math.min(ny-1,r+j))*nx+c];out[r*nx+c]=value;}
+  return out;
+}
+function seedDistance(mask,ny,nx,dy,dx) {
+  const far=(ny*dy)**2+(nx*dx)**2+10,a=Float64Array.from(mask,v=>v?far:0),b=new Float64Array(mask.length),stack=new Int32Array(Math.max(ny,nx)),cuts=new Float64Array(stack.length+1);
+  function line(src,dst,start,step,n,spacing){let top=0;stack[0]=0;cuts[0]=-Infinity;cuts[1]=Infinity;const h=spacing*spacing;
+    for(let p=1;p<n;p++){let cut;for(;;){const t=stack[top];cut=((src[start+p*step]-src[start+t*step])/h+p*p-t*t)/(2*(p-t));if(top===0||cut>cuts[top])break;top--;}stack[++top]=p;cuts[top]=cut;cuts[top+1]=Infinity;}
+    top=0;for(let p=0;p<n;p++){while(cuts[top+1]<p)top++;const t=stack[top];dst[start+p*step]=src[start+t*step]+h*(p-t)*(p-t);}}
+  for(let r=0;r<ny;r++)line(a,b,r*nx,1,nx,dx);for(let c=0;c<nx;c++)line(b,a,c,nx,ny,dy);for(let i=0;i<a.length;i++)a[i]=Math.sqrt(a[i]);return a;
+}
+function seedDisk(radius,dy,dx){const result=[];for(let r=-Math.ceil(radius/dy);r<=Math.ceil(radius/dy);r++)for(let c=-Math.ceil(radius/dx);c<=Math.ceil(radius/dx);c++)if((r*dy)**2+(c*dx)**2<=radius*radius+1e-12)result.push([r,c]);return result;}
+function seedSections(k,signal,soy,ny,nx,dy,dx,z,shear,noise) {
+  // A one-voxel physical guard band leaves uncertain soybean edge mixtures
+  // unclassified instead of treating small residual rim pieces as sesame.
+  const n=ny*nx,mask=new Uint8Array(n),exclude=new Uint8Array(n),dilation=seedDisk(Math.max(.15,dy,dx),dy,dx),neighbors=[];
+  for(let r=-1;r<=1;r++)for(let c=-1;c<=1;c++)if(r||c)neighbors.push([r,c,Math.hypot(r*dy,c*dx)]);
+  for(let p=0;p<n;p++)if(soy[p]){const r=Math.floor(p/nx),c=p%nx;for(const [dr,dc] of dilation){const y=r+dr,x=c+dc;if(y>=0&&y<ny&&x>=0&&x<nx)exclude[y*nx+x]=1;}}
+  const low=Math.max(.20,3.9*noise);for(let i=0;i<n;i++)mask[i]=signal[i]>low&&!exclude[i]?1:0;
+  const distance=seedDistance(mask,ny,nx,dy,dx),ridge=seedGaussianPlane(signal,ny,nx,.23/dy,.23/dx),salience=new Float32Array(n),peaks=new Uint8Array(n),disk=seedDisk(.88,dy,dx);
+  for(let i=0;i<n;i++)salience[i]=.27*Math.min(distance[i],1.4)+.86*Math.max(0,Math.min(ridge[i],1.3));
+  for(let p=0;p<n;p++){if(!mask[p]||signal[p]<=Math.max(.30,4.9*noise)||distance[p]<=.23)continue;const r=Math.floor(p/nx),c=p%nx;let maximum=true;for(const [dr,dc] of disk){const y=r+dr,x=c+dc;if(y>=0&&y<ny&&x>=0&&x<nx&&salience[y*nx+x]>salience[p]){maximum=false;break;}}if(maximum)peaks[p]=1;}
+  const parts=new Int32Array(n),costs=new Float64Array(n);costs.fill(Infinity);const heap=[];
+  const less=(a,b)=>a[0]<b[0]||(a[0]===b[0]&&(a[1]<b[1]||(a[1]===b[1]&&a[2]<b[2])));
+  function push(item){let i=heap.length;heap.push(item);while(i>0){const p=(i-1)>>1;if(!less(item,heap[p]))break;heap[i]=heap[p];i=p;}heap[i]=item;}
+  function pop(){const out=heap[0],last=heap.pop();if(heap.length){let i=0;while(2*i+1<heap.length){let j=2*i+1;if(j+1<heap.length&&less(heap[j+1],heap[j]))j++;if(!less(heap[j],last))break;heap[i]=heap[j];i=j;}heap[i]=last;}return out;}
+  let ids=0;const queue=new Int32Array(n);
+  for(let p=0;p<n;p++)if(peaks[p]){const id=++ids;let count=1;queue[0]=p;peaks[p]=0;for(let j=0;j<count;j++){const q=queue[j],r=Math.floor(q/nx),c=q%nx;parts[q]=id;costs[q]=0;push([0,id,q]);for(const [dr,dc] of [[-1,0],[1,0],[0,-1],[0,1]]){const y=r+dr,x=c+dc,q2=y*nx+x;if(y>=0&&y<ny&&x>=0&&x<nx&&peaks[q2]){peaks[q2]=0;queue[count++]=q2;}}}}
+  const travel=Float64Array.from(salience,v=>1/(.18+v)**2);
+  while(heap.length){const [cost,id,p]=pop();if(cost!==costs[p]||id!==parts[p])continue;const r=Math.floor(p/nx),c=p%nx;for(const [dr,dc,length] of neighbors){const y=r+dr,x=c+dc,q=y*nx+x;if(y<0||y>=ny||x<0||x>=nx||!mask[q])continue;const proposed=cost+length*(travel[p]+travel[q])/2;if(proposed<costs[q]){costs[q]=proposed;parts[q]=id;push([proposed,id,q]);}}}
+  const groups=Array.from({length:ids+1},()=>[]);for(let p=0;p<n;p++)if(parts[p])groups[parts[p]].push(p);
+  const sections=[];
+  for(const pixels of groups){if(pixels.length<3)continue;let sr=0,sc=0,srr=0,scc=0,src=0,anchor=pixels[0];for(const p of pixels){const r=Math.floor(p/nx),c=p%nx;sr+=r;sc+=c;srr+=r*r;scc+=c*c;src+=r*c;if(salience[p]>salience[anchor])anchor=p;}
+    const count=pixels.length,r=sr/count,c=sc/count,xx=(scc/count-c*c+1/12)*dx*dx,yy=(srr/count-r*r+1/12)*dy*dy,xy=-(src/count-r*c)*dy*dx,diff=Math.hypot(xx-yy,2*xy),short=4*Math.sqrt(Math.max(0,(xx+yy-diff)/2)),long=4*Math.sqrt(Math.max(0,(xx+yy+diff)/2)),area=count*dy*dx;
+    if(!(area>=.20&&area<=12&&short>=.28&&short<=3&&long>=.66&&long<=5.6&&long<=6.8*short))continue;
+    const values=pixels.map(p=>signal[p]).sort((a,b)=>a-b),median=values[Math.floor((count-1)*.5)],core=values[Math.floor((count-1)*.8)];if(core<Math.max(.30,5*noise))continue;
+    const angle=.5*Math.atan2(2*xy,xx-yy);
+    sections.push({k,pixels,center:[(c-(nx-1)/2)*dx+shear[0]*z[k],((ny-1)/2-r)*dy+shear[1]*z[k]],axis:[Math.cos(angle),Math.sin(angle)],short,long,area,core,median,anchor});
+  }
+  return sections;
+}
+function seedPairScores(left,right,ny,nx,dy,dx,deltaZ,gateDz,shear){
+  const scores=Array.from({length:left.length},()=>new Float64Array(right.length));if(!left.length||!right.length||gateDz>3)return scores;
+  const rightMap=new Int32Array(ny*nx);right.forEach((part,j)=>{for(const p of part.pixels)rightMap[p]=j+1;});
+  for(let i=0;i<left.length;i++){const a=left[i],overlap=new Int32Array(right.length);
+    for(const p of a.pixels){const r=Math.round(Math.floor(p/nx)+shear[1]*deltaZ/dy),c=Math.round(p%nx-shear[0]*deltaZ/dx);if(r>=0&&r<ny&&c>=0&&c<nx){const label=rightMap[r*nx+c];if(label)overlap[label-1]++;}}
+    for(let j=0;j<right.length;j++){if(!overlap[j])continue;const b=right[j],d=Math.hypot(a.center[0]-b.center[0],a.center[1]-b.center[1]),gate=Math.min(2.05,.60+.65*gateDz),fraction=overlap[j]/Math.min(a.pixels.length,b.pixels.length),dice=2*overlap[j]/(a.pixels.length+b.pixels.length),ratio=Math.min(a.area,b.area)/Math.max(a.area,b.area);if(d>gate||fraction<.11||ratio<.13)continue;
+      const angle=Math.abs(a.axis[0]*b.axis[0]+a.axis[1]*b.axis[1]),elongated=Math.min(a.long/a.short,b.long/b.short)>1.55;if(elongated&&angle<.55&&fraction<.65)continue;
+      scores[i][j]=.32*dice+.20*fraction+.18*(1-d/gate)+.10*Math.sqrt(ratio)+.13*(elongated?angle:.72)+.07*Math.min(a.core,b.core)/Math.max(a.core,b.core);
+    }
+  }
+  return scores;
+}
+function segmentMixedSeeds(config,vox,includeFit=false) {
+  status('正在估计背景噪声与有效信号…',0,100);
+  const shape=config?.shape,empty={counts:[vox.length,0,0],instanceRuns:[],locations:[],soyModels:[],mode:'mixed-seeds-3d',classificationVersion:1};
+  let labels=new Uint8Array(vox.length);
+  const finish=(candidates,message)=>{config.seedCandidates=candidates;config.fitStatusText=message;return {labels,candidates,message};};
+  if(!Array.isArray(shape)||shape.length!==3||shape.some(n=>!Number.isInteger(n)||n<1)||shape.reduce((a,b)=>a*b,1)!==vox.length)throw Error('物质识别需要完整的三维采样矩阵。');
+  const [nz,ny,nx]=shape,plane=ny*nx;
+  if(config.spatialUnit!=='mm'||!config.spacing?.every(v=>Number.isFinite(v)&&v>0))return finish(empty,'物质识别需要毫米尺度，请补充采集参数或三轴视野。');
+  if(nz<3||ny<5||nx<5)return finish(empty,'物质识别需要至少三层及足够的面内采样。');
+  const z=config.zPositions?.map(v=>v-config.zPositions[0]);if(!z||z.length!==nz||z.some((v,k)=>!Number.isFinite(v)||(k&&v<=z[k-1])))throw Error('物质识别需要递增的真实层位置。');
+  const [,dy,dx]=config.spacing,shear=config.shear||[0,0],levels=seedSignalLevels(vox,shape);if(!levels)return finish(empty,'信号与背景分离不足，未自动标记物质候选。');
+  const gaps=z.slice(1).map((v,k)=>v-z[k]).sort((a,b)=>a-b),dz=gaps[Math.floor((gaps.length-1)/2)];
+  status('正在核验黄豆的相邻层形态…',8,100);
+  const fitConfig={...config},soyLabels=fitBrowserSoybeans(fitConfig,vox)||new Uint8Array(vox.length),soy=fitConfig.seedCandidates;
+  const soyIds=new Int32Array(vox.length),instances=new Uint32Array(vox.length),minimumSoy=levels.base+Math.max(2.5*levels.sigma,.04*levels.span);
+  for(const [start,length,id] of soy.instanceRuns)for(let i=start;i<start+length;i++)if(vox[i]>minimumSoy){labels[i]=2;soyIds[i]=instances[i]=id;}
+  const norm=new Float32Array(vox.length),byLayer=[];
+  for(let k=0;k<nz;k++){const start=k*plane,smooth=seedGaussianPlane(vox.subarray(start,start+plane),ny,nx,.14/dy,.14/dx);for(let i=0;i<plane;i++)norm[start+i]=(smooth[i]-levels.base)/levels.span;
+    byLayer.push(seedSections(k,norm.subarray(start,start+plane),soyLabels.subarray(start,start+plane),ny,nx,dy,dx,z,shear,levels.noise));
+    status('正在分离芝麻候选截面…',18+52*(k+1)/nz,100);
+  }
+  status('正在核验芝麻的跨层对应关系…',72,100);
+  const absolute=.59+.13*Math.min(dz/1.5,1),nullBest=[];
+  for(let k=0;k<nz;k++){if(!byLayer[k].length)continue;let choices=[];for(let j=k+1;j<nz;j++)if(z[j]-z[k]>6&&byLayer[j].length)choices.push(j);if(choices.length>5)choices=Array.from({length:5},(_,i)=>choices[Math.round(i*(choices.length-1)/4)]);
+    for(const j of choices){const scores=seedPairScores(byLayer[k],byLayer[j],ny,nx,dy,dx,z[j]-z[k],dz,shear);const cols=new Float64Array(byLayer[j].length);for(const row of scores){let best=0;for(let c=0;c<row.length;c++){best=Math.max(best,row[c]);cols[c]=Math.max(cols[c],row[c]);}if(best>0)nullBest.push(best);}for(const best of cols)if(best>0)nullBest.push(best);}}
+  nullBest.sort((a,b)=>a-b);const chanceLimit=nullBest.length>=60?Math.max(absolute,nullBest[Math.floor((nullBest.length-1)*.975)]):absolute;
+  const widths=z.map((v,k)=>k===0?z[1]-v:k===nz-1?v-z[k-1]:(z[k+1]-z[k-1])/2),tracks=[];let previous=[];
+  for(let k=0;k<nz;k++){const sections=byLayer[k],assigned=new Map();if(k&&sections.length&&byLayer[k-1].length){const scores=seedPairScores(byLayer[k-1],sections,ny,nx,dy,dx,z[k]-z[k-1],z[k]-z[k-1],shear);
+      for(let i=0;i<scores.length;i++){const row=scores[i];let j=0;for(let c=1;c<row.length;c++)if(row[c]>row[j])j=c;const score=row[j];if(score<chanceLimit)continue;let bestRow=0;for(let r=1;r<scores.length;r++)if(scores[r][j]>scores[bestRow][j])bestRow=r;if(bestRow!==i)continue;
+        let competitor=0;for(let c=0;c<row.length;c++)if(c!==j)competitor=Math.max(competitor,row[c]);for(let r=0;r<scores.length;r++)if(r!==i)competitor=Math.max(competitor,scores[r][j]);if(score-competitor<.07)continue;
+        const track=tracks[previous[i]],first=track[0],current=sections[j],occupied=track.reduce((sum,p)=>sum+p.area*Math.min(1,p.median)*widths[p.k],0)+current.area*Math.min(1,current.median)*widths[k];
+        if(occupied<=12.5&&Math.hypot(current.center[0]-first.center[0],current.center[1]-first.center[1],z[k]-z[first.k])<=4.6)assigned.set(j,previous[i]);}}
+    previous=sections.map((part,j)=>{if(!assigned.has(j)){assigned.set(j,tracks.length);tracks.push([]);}const id=assigned.get(j);tracks[id].push(part);return id;});
+  }
+  function singletonEvidence(a){
+    if(!(a.area>=.45&&a.area<=9&&a.core>=Math.max(.48,7*levels.noise)&&a.median>=.31&&a.short>=.47&&a.short<=2.65&&a.long>=.82&&a.long<=5.15))return null;
+    const nearby=[];let morphology=false;
+    for(const k of [a.k-1,a.k+1]){if(k<0||k>=nz||Math.abs(z[k]-z[a.k])>3)continue;const sampled=[],projected=new Set();
+      for(const p of a.pixels){const r=Math.floor(p/nx)+shear[1]*(z[k]-z[a.k])/dy,c=p%nx-shear[0]*(z[k]-z[a.k])/dx;if(r<0||r>ny-1||c<0||c>nx-1)continue;const r0=Math.floor(r),c0=Math.floor(c),r1=Math.min(ny-1,r0+1),c1=Math.min(nx-1,c0+1),u=c-c0,v=r-r0;sampled.push((1-v)*((1-u)*norm[k*plane+r0*nx+c0]+u*norm[k*plane+r0*nx+c1])+v*((1-u)*norm[k*plane+r1*nx+c0]+u*norm[k*plane+r1*nx+c1]));projected.add(Math.round(r)*nx+Math.round(c));}
+      if(sampled.length<.8*a.pixels.length)continue;sampled.sort((a,b)=>a-b);const median=sampled[Math.floor((sampled.length-1)*.5)];nearby.push(median);
+      if(median>.25)for(const b of byLayer[k]){if(Math.hypot(a.center[0]-b.center[0],a.center[1]-b.center[1])>1.6||b.core<.46||b.area>10||b.short>2.65)continue;let overlap=0;for(const p of b.pixels)if(projected.has(p))overlap++;if(overlap>=.3*a.pixels.length){morphology=true;break;}}}
+    if(nearby.length&&Math.min(...nearby)<.70*a.median&&Math.max(...nearby)<.97*a.median)return '当前截面强信号，邻层同位置衰减';
+    return morphology&&a.core>Math.max(.62,8*levels.noise)?'邻层有重叠亮粒，跨层对应存在歧义':null;
+  }
+  const result={...empty,locations:[],soyModels:includeFit?soy.soyModels:[],soyFitAvailable:soy.soyModels.length>0,analysis:{...levels,chanceLimit,units:'mm',method:'physical-section-watershed-and-adjacent-slice-evidence',instanceMeaning:'candidate regions; not a seed count'}};
+  for(const point of soy.locations){const kept=[];for(let k=0;k<nz;k++)if(soyIds.subarray(k*plane,(k+1)*plane).includes(point.objectId))kept.push(k);if(!kept.length)continue;let index=point.index*plane+point.row*nx+point.col;if(soyIds[index]!==point.objectId){let best=Infinity;for(let i=0;i<soyIds.length;i++)if(soyIds[i]===point.objectId){const k=Math.floor(i/plane),r=Math.floor(i/nx)%ny,c=i%nx,dist=(z[k]-z[point.index])**2+((r-point.row)*dy)**2+((c-point.col)*dx)**2;if(dist<best){best=dist;index=i;}}}
+    result.locations.push({...point,index:Math.floor(index/plane),row:Math.floor(index/nx)%ny,col:index%nx,firstIndex:kept[0],lastIndex:kept[kept.length-1],supportIndices:kept,evidence:'宽而紧凑的截面在相邻多层持续，并通过三维近椭球形态核验；只标记高于背景的测量体素。'});}
+  let sesameCount=0;
+  for(const track of tracks){const best=track.reduce((a,b)=>a.median*Math.sqrt(a.area)>=b.median*Math.sqrt(b.area)?a:b);let evidence;if(track.length===1){evidence=singletonEvidence(best);if(!evidence)continue;}else{if(Math.max(...track.map(p=>p.core))<Math.max(.43,6*levels.noise))continue;evidence='相邻层轮廓、位置与方向支持；密集区域可能误连，编号不代表颗粒数。';}
+    const objectId=++sesameCount;for(const part of track)for(const p of part.pixels){const i=part.k*plane+p;if(!labels[i]){labels[i]=1;instances[i]=objectId;}}
+    const index=best.k*plane+best.anchor;if(labels[index]!==1)continue;const support=track.map(p=>p.k);
+    result.locations.push({material:1,objectId,index:best.k,row:Math.floor(best.anchor/nx),col:best.anchor%nx,firstIndex:support[0],lastIndex:support[support.length-1],supportIndices:support,confidence:track.length>1?'candidateTrack':'sectionWithNeighbourEvidence',evidence});}
+  result.counts=[0,0,0];for(const label of labels)result.counts[label]++;
+  for(let i=0;i<labels.length;){if(!labels[i]){i++;continue;}const start=i,label=labels[i],id=instances[i];while(i<labels.length&&labels[i]===label&&instances[i]===id)i++;result.instanceRuns.push([start,i-start,id]);}
+  status('物质候选识别完成。',100,100);
+  return finish(result,'已按三维形态及邻层证据识别芝麻、黄豆候选；密集芝麻区域的编号不适合计数。');
+}
+function classifyMixedSeeds(vox,config){return segmentMixedSeeds(config,vox,false);}
+
 // Optional display denoising. It is never part of the reconstruction path and
 // always writes a new array, leaving measured data and image geometry intact.
-function denoiseBilateral3D(vox,config) {
+function denoiseBilateral3D(vox,config,strength=50) {
+  if(typeof strength!=='number'||!Number.isFinite(strength)||strength<0||strength>100)
+    throw Error('去噪强度必须是 0 到 100 的数值。');
   const shape=config?.shape;
   if(!Array.isArray(shape)||shape.length!==3||shape.some(n=>!Number.isInteger(n)||n<1))
     throw Error('去噪需要完整的三维矩阵尺寸。');
@@ -1814,8 +2260,8 @@ function denoiseBilateral3D(vox,config) {
     const m=Math.floor(values.length/2);
     return values.length%2?values[m]:(values[m-1]+values[m])/2;
   };
-  const sigmaSpatial=Math.min(dx,dy,steps.length?median(steps.map(Math.abs)):dz);
-  const radius=1,strength=.65,rangeFactor=2;
+  const amount=strength/100,blend=Math.min(1,.4+1.2*amount),radius=1;
+  const sigmaSpatial=Math.min(dx,dy,steps.length?median(steps.map(Math.abs)):dz)*(1+1.2*amount);
   const estimateStrategy='MAD of pooled, median-centered nearest-neighbor differences in x/y/z, divided by 0.6744897501960817*sqrt(2); one estimate for the complete volume';
   status('正在估计整卷图像的噪声水平…',0,nz);
   let minimum=Infinity,maximum=-Infinity;
@@ -1824,9 +2270,10 @@ function denoiseBilateral3D(vox,config) {
     if(!Number.isFinite(v))throw Error('去噪体数据含非有限数值。');
     minimum=Math.min(minimum,v);maximum=Math.max(maximum,v);
   }
-  const differences=[],sampleStride=Math.max(1,Math.ceil(total/60000));
+  const differences=[],levels=[],sampleStride=Math.max(1,Math.ceil(total/60000));
   if(maximum>minimum)for(let i=0;i<total;i+=sampleStride){
     const x=i%nx,y=Math.floor(i/nx)%ny,z=Math.floor(i/plane),value=vox[i];
+    levels.push(value);
     if(x+1<nx)differences.push(vox[i+1]-value);
     if(y+1<ny)differences.push(vox[i+nx]-value);
     if(z+1<nz)differences.push(vox[i+plane]-value);
@@ -1837,15 +2284,41 @@ function denoiseBilateral3D(vox,config) {
     for(let i=0;i<differences.length;i++)differences[i]=Math.abs(differences[i]-center);
     noiseSigma=median(differences)/(0.6744897501960817*Math.SQRT2);
   }
-  const sigmaRange=rangeFactor*noiseSigma;
-  const metadata={method:'3d-bilateral',noiseSigma,sigmaRange,sigmaSpatial,radius,strength,
+  levels.sort((a,b)=>a-b);
+  const percentile=(values,f)=>values[Math.floor((values.length-1)*f)];
+  const backgroundLevel=levels.length?percentile(levels,.1):minimum;
+  const activeThreshold=backgroundLevel+5*noiseSigma;
+  const active=levels.filter(value=>value>activeThreshold);
+  const signalScale=Math.max(noiseSigma,active.length>=8?percentile(active,.9)-backgroundLevel:
+    levels.length?percentile(levels,.99)-percentile(levels,.01):0);
+  // Background MAD alone made visible objects almost unchanged. The adjustable
+  // range scale therefore also uses this volume's robust foreground contrast.
+  // That term controls intentional texture smoothing; it is not a noise estimate.
+  const noiseRange=(1+3*amount)*noiseSigma,localContrastFactor=.15+.6*amount;
+  const sigmaRange=Math.max(noiseRange,(.05+.34*amount)*signalScale);
+  const lowSignalThreshold=backgroundLevel+3*noiseSigma;
+  const foregroundThreshold=backgroundLevel+Math.max(5*noiseSigma,.12*signalScale);
+  const edgeThreshold=Math.max(4*noiseSigma,.35*signalScale);
+  const metadata={method:'3d-bilateral',version:2,noiseSigma,sigmaRange,sigmaSpatial,radius,strength,blend,
+    noiseRange,localContrastFactor,
+    signalScale,backgroundLevel,lowSignalThreshold,foregroundThreshold,edgeThreshold,
+    rangeStrategy:'max((1+3*t)*noiseSigma,(0.05+0.34*t)*signalScale), t=strength/100; signalScale is P90 of values above background P10+5*noiseSigma minus background P10, with P99-P1 fallback',
+    edgeGuardStrategy:'Pair range sigma is capped at noiseRange+(0.15+0.6*t)*max(0,min(center,neighbor)-backgroundLevel) to protect weak-signal boundaries',
     noiseEstimateStrategy:estimateStrategy,noiseSampleCount:differences.length,noiseSampleStride:sampleStride};
-  if(!(noiseSigma>0)){
-    status('未检测到需要平滑的局部噪声，保留原图。',nz,nz);
+  if(strength===0||!(noiseSigma>0)){
+    status(strength===0?'去噪强度为零，保留原图。':'未检测到需要平滑的局部噪声，保留原图。',nz,nz);
     return {...metadata,vox:vox.slice(),applied:false};
   }
   const output=new Float32Array(total),weighted=new Float64Array(plane),weights=new Float64Array(plane);
-  const spaceDenominator=2*sigmaSpatial*sigmaSpatial,rangeDenominator=2*sigmaRange*sigmaRange;
+  // The symmetric pair cap is min(cap(center),cap(neighbor)). Precompute its
+  // inverse variance once per voxel instead of repeating divisions 26 times.
+  const rangeInverse=new Float64Array(total);
+  for(let i=0;i<total;i++){
+    const contrast=vox[i]-backgroundLevel,localRange=noiseRange+localContrastFactor*(contrast>0?contrast:0);
+    const cappedRange=localRange<sigmaRange?localRange:sigmaRange;
+    rangeInverse[i]=.5/(cappedRange*cappedRange);
+  }
+  const spaceDenominator=2*sigmaSpatial*sigmaSpatial;
   for(let z=0;z<nz;z++){
     const origin=z*plane;
     weighted.set(vox.subarray(origin,origin+plane));weights.fill(1);
@@ -1861,8 +2334,10 @@ function denoiseBilateral3D(vox,config) {
         for(let y=yStart;y<yEnd;y++){
           let local=y*nx+xStart,neighbor=kz*plane+(y+iy)*nx+xStart+ix;
           for(let x=xStart;x<xEnd;x++,local++,neighbor++){
-            const value=vox[neighbor],difference=value-vox[origin+local];
-            const weight=spaceWeight*Math.exp(-(difference*difference)/rangeDenominator);
+            const value=vox[neighbor],center=vox[origin+local],difference=value-center;
+            const centerInverse=rangeInverse[origin+local],neighborInverse=rangeInverse[neighbor];
+            const pairInverse=centerInverse>neighborInverse?centerInverse:neighborInverse;
+            const weight=spaceWeight*Math.exp(-(difference*difference)*pairInverse);
             weighted[local]+=weight*value;weights[local]+=weight;
           }
         }
@@ -1870,25 +2345,50 @@ function denoiseBilateral3D(vox,config) {
     }
     for(let i=0;i<plane;i++){
       const original=vox[origin+i];
-      output[origin+i]=original+strength*(weighted[i]/weights[i]-original);
+      output[origin+i]=original+blend*(weighted[i]/weights[i]-original);
     }
-    status('正在进行轻度三维保边去噪…',z+1,nz);
+    status('正在进行三维保边去噪（强度 '+strength+'）…',z+1,nz);
   }
-  return {...metadata,vox:output,applied:true};
+  const perLayerMetrics=[];
+  for(let z=0;z<nz;z++){
+    const origin=z*plane;
+    let change2=0,foregroundChange2=0,foregroundCount=0,lowSignalCount=0;
+    let beforeSum=0,afterSum=0,before2=0,after2=0,edgeBefore=0,edgeAfter=0,edgeCount=0;
+    for(let i=0;i<plane;i++){
+      const index=origin+i,before=vox[index],after=output[index],change=after-before;
+      change2+=change*change;
+      if(before>foregroundThreshold){foregroundChange2+=change*change;foregroundCount++;}
+      if(before<=lowSignalThreshold){
+        lowSignalCount++;beforeSum+=before;afterSum+=after;before2+=before*before;after2+=after*after;
+      }
+      for(let axis=0;axis<2;axis++){
+        const offset=axis===0?(i%nx+1<nx?1:0):(i+nx<plane?nx:0);
+        if(!offset)continue;
+        const difference=vox[index+offset]-before;
+        if(Math.abs(difference)<edgeThreshold)continue;
+        edgeBefore+=Math.abs(difference);edgeAfter+=(output[index+offset]-after)*Math.sign(difference);edgeCount++;
+      }
+    }
+    perLayerMetrics.push({index:z,changeRms:Math.sqrt(change2/plane),foregroundCount,
+      foregroundChangeRms:foregroundCount?Math.sqrt(foregroundChange2/foregroundCount):null,lowSignalCount,
+      lowSignalStdBefore:lowSignalCount?Math.sqrt(Math.max(0,before2/lowSignalCount-(beforeSum/lowSignalCount)**2)):null,
+      lowSignalStdAfter:lowSignalCount?Math.sqrt(Math.max(0,after2/lowSignalCount-(afterSum/lowSignalCount)**2)):null,
+      edgeCount,edgeContrastRatio:edgeBefore?edgeAfter/edgeBefore:null});
+  }
+  return {...metadata,vox:output,applied:true,perLayerMetrics};
 }
 
 self.onmessage=async({data})=>{
   try {
     if (data.type === 'denoise') {
-      const result=denoiseBilateral3D(data.vox,data.config);
+      const result=denoiseBilateral3D(data.vox,data.config,data.strength??50);
       self.postMessage({type:'denoised',...result},[result.vox.buffer]);
       return;
     }
-    if (data.type === 'fit') {
+    if (data.type === 'classify' || data.type === 'fit') {
       const {config,vox} = data;
-      const labels = fitBrowserSoybeans(config,vox);
-      self.postMessage({type:'fitted',candidates:config.seedCandidates,labels,message:config.fitStatusText},
-        labels ? [labels.buffer] : []);
+      const result = segmentMixedSeeds(config,vox,data.type==='fit');
+      self.postMessage({type:data.type==='fit'?'fitted':'classified',...result},[result.labels.buffer]);
       return;
     }
     const {files,fov,reconstruction,acquisitionParameters,geometryCatalog}=data;
@@ -1914,12 +2414,13 @@ self.onmessage=async({data})=>{
       const entry=geometryCatalog[fingerprint];
       metadata={parameters:entry.parameters,source:entry.source||'采集参数 JSON',sourceKind:'catalog'};
     }
-    const {config,vox,kbytes}=fid?await readFID(fid,fov,reconstruction,fingerprint,metadata):await readDICOM(files);
+    const {config,vox,kbytes,complex}=fid?await readFID(fid,fov,reconstruction,fingerprint,metadata):await readDICOM(files);
     const labels = null;
     const buffers = [vox.buffer];
     if (kbytes) buffers.push(kbytes.buffer);
+    if (complex) buffers.push(complex.buffer);
     if (labels) buffers.push(labels.buffer);
-    self.postMessage({type:'ready',config,vox,kbytes,labels,matchesEmbedded:false},buffers);
+    self.postMessage({type:'ready',config,vox,kbytes,complex,labels,matchesEmbedded:false},buffers);
   }catch(error){self.postMessage({type:'error',message:error.message||String(error)});}
 };
 
@@ -1986,6 +2487,13 @@ function slicePeaks(values,shape){
 }
 function bindVolumeActions(){
   el('runFit').onclick=fitCurrentDataset;
+  el('runClassify').onclick=classifyCurrentDataset;
+  const classified=!!activeDataset.classificationDone;
+  el('classificationStart').hidden=classified;el('classificationControls').hidden=!classified;
+  el('denoiseStrength').value=activeDataset.denoiseStrength??50;
+  el('denoiseStrengthVal').textContent=el('denoiseStrength').value;
+  el('denoiseStrength').oninput=()=>{el('denoiseStrengthVal').textContent=el('denoiseStrength').value;};
+  el('denoiseStrength').onchange=()=>{if(activeDataset.denoiseEnabled)toggleDenoising();else activeDataset.denoiseStrength=el('denoiseStrength').valueAsNumber;};
   el('reverseZ').onchange=reverseZDirection;
   el('denoiseToggle').checked=!!activeDataset?.denoiseEnabled;
   el('denoiseToggle').disabled=busy;
@@ -1995,17 +2503,17 @@ function bindVolumeActions(){
 async function remountDisplay(view){
   volumeView.dispose();el('volumeTools').innerHTML=originalVolumeControls;
   const {config,vox,labels}=activeDataset;
-  volumeView=mountVolume(config,displayValues(),labels,view.reverseZ,vox);
+  volumeView=mountVolume(config,displayValues(),labels,view.reverseZ,vox,activeDataset.sliceDisplay);
   volumeView.restoreView(view);bindVolumeActions();
   await volumeView.ready;
 }
 async function toggleDenoising(){
   if(!activeDataset||busy){if(activeDataset)el('denoiseToggle').checked=!!activeDataset.denoiseEnabled;return;}
-  const source=activeDataset,wanted=el('denoiseToggle').checked;
+  const source=activeDataset,wanted=el('denoiseToggle').checked,strength=el('denoiseStrength').valueAsNumber;
   const previous=!!source.denoiseEnabled;let savedView=null;
   setBusy(true);
   try{
-    if(wanted&&!source.denoisedVox){
+    if(wanted&&(!source.denoisedVox||source.denoiseComputedStrength!==strength)){
       el('denoiseStatus').textContent='正在去噪…';
       const result=await new Promise((resolve,reject)=>{
         const url=URL.createObjectURL(new Blob([el('uploadWorker').textContent],{type:'text/javascript'}));
@@ -2025,19 +2533,24 @@ async function toggleDenoising(){
           worker.onerror=e=>{done();reject(Error(e.message||'去噪未完成。'));};
           const c=source.config;
           // Structured clone keeps the original voxel buffer attached and untouched.
-          worker.postMessage({type:'denoise',vox:source.vox instanceof Float32Array?source.vox:new Float32Array(source.vox),
+          worker.postMessage({type:'denoise',strength,vox:source.vox instanceof Float32Array?source.vox:new Float32Array(source.vox),
             config:{shape:c.shape,spacing:displaySpacing(c),zPositions:c.zPositions,shear:c.shear}});
         }catch(error){done();reject(error);}
       });
       if(activeDataset!==source)return;
       if(result.vox.length!==source.vox.length)throw Error('去噪结果矩阵不符。');
-      source.denoisedVox=result.vox;
+      source.denoisedVox=result.vox;source.denoiseComputedStrength=strength;source.denoiseRevision=(source.denoiseRevision||0)+1;
       source.denoisedSlicePeaks=slicePeaks(result.vox,source.config.shape);
       const {vox,...metadata}=result;source.denoiseMetadata=metadata;
     }
     if(activeDataset!==source)return;
     savedView=volumeView.getView();
-    source.denoiseEnabled=wanted;
+    source.denoiseEnabled=wanted;source.denoiseStrength=strength;
+    if(source.sliceDisplay){
+      const z=source.config.zPositions,physicalZ=savedView.reverseZ?z[z.length-1]-savedView.z:savedView.z+z[0];
+      let k=0;while(k<z.length-1&&z[k+1]<=physicalZ)k++;
+      await Promise.all([source.sliceDisplay.ensure(k),source.sliceDisplay.ensure(Math.min(k+1,z.length-1)),source.sliceDisplay.ensure(el('dataIndex').valueAsNumber)]);
+    }
     await remountDisplay(savedView);showSpatial();
   }catch(error){
     if(activeDataset===source&&source.denoiseEnabled!==previous){
@@ -2050,11 +2563,15 @@ async function toggleDenoising(){
   }finally{setBusy(false);}
 }
 function showSpatial(){
+  if(!activeDataset)return;
   const {config}=activeDataset,vox=displayValues(),[nz,ny,nx]=config.shape,k=el('dataIndex').valueAsNumber;
-  const [,dy,dx]=displaySpacing(config);
-  const peaks=activeDataset.denoiseEnabled?activeDataset.denoisedSlicePeaks:activeDataset.slicePeaks;
-  const upper=(peaks[k]||1)*displayGain;
-  grayPlane(el('spatialData'),vox,k*ny*nx,ny,nx,0,upper,dy/dx,spatialCropped?config.viewBox:null);
+  if(!Number.isInteger(k)||k<0||k>=nz)return;
+  const [,dy,dx]=displaySpacing(config),detail=activeDataset.sliceDisplay?.get(k);
+  const upper=(detail?.peak||activeDataset.slicePeaks[k]||1)*displayGain;
+  if(detail){
+    const box=spatialCropped?config.viewBox.map(n=>n*detail.factor):null;
+    grayPlane(el('spatialData'),detail.values,0,detail.height,detail.width,0,upper,dy/dx,box);
+  }else grayPlane(el('spatialData'),vox,k*ny*nx,ny,nx,0,upper,dy/dx,spatialCropped?config.viewBox:null);
   el('dataCrop').setAttribute('aria-pressed',String(spatialCropped));el('dataCrop').textContent=spatialCropped?'返回全视野':'放大样品区';
   el('dataRead').textContent='第 '+(k+1)+' / '+nz+' 层';
 }
@@ -2062,6 +2579,7 @@ function showKspace(){
   const {config,kbytes}=activeDataset,kspace=config.acquisition?.kspace;
   if(!kbytes||!kspace)return;
   const [nz,ny,nx]=kspace.shape,k=el('kIndex').valueAsNumber;
+  if(!Number.isInteger(k)||k<0||k>=nz)return;
   grayPlane(el('kData'),kbytes,k*ny*nx,ny,nx,0,255);
   el('kRead').textContent='第 '+(k+1)+' / '+nz+' 平面';
 }
@@ -2072,9 +2590,13 @@ async function activateDataset(data, source = '已导入', view = null) {
   const {config,vox}=data,[nz,ny,nx]=config.shape;
   if(!data.labels)data.labels=new Uint8Array(vox.length);
   if(!data.slicePeaks)data.slicePeaks=slicePeaks(vox,config.shape);
-  if(volumeView){volumeView.dispose();el('volumeTools').innerHTML=originalVolumeControls;}
+  if(volumeView){volumeView.dispose();volumeView=null;el('volumeTools').innerHTML=originalVolumeControls;}
+  activeDataset?.sliceDisplay?.dispose();
   spatialCropped=!!config.viewBox?.some((n,i)=>n!==[0,ny,0,nx][i]);el('dataCrop').hidden=!spatialCropped;
-  activeDataset=data;displayGain=view?.windowFactor||1;volumeView=mountVolume(config,displayValues(data),data.labels,view?.reverseZ || false,vox);
+  activeDataset=data;data.displayReady=false;displayGain=view?.windowFactor||1;
+  data.sliceDisplay=createSliceDisplay(data,()=>{if(activeDataset===data&&data.displayReady){volumeView?.refreshDisplay();showSpatial();}});
+  if(data.sliceDisplay)await data.sliceDisplay.ensure(config.initialIndex??Math.floor((nz-1)/2)).catch(error=>{data.displayError=error.message;});
+  volumeView=mountVolume(config,displayValues(data),data.labels,view?.reverseZ || false,vox,data.sliceDisplay);
   if (view) volumeView.restoreView(view);
   bindVolumeActions();
   const a=config.acquisition||{}, meta=[];
@@ -2101,7 +2623,7 @@ async function activateDataset(data, source = '已导入', view = null) {
   el('spatialTitle').textContent=a.kind==='fid'?'傅里叶重建 · 空间域幅度':'空间域 · DICOM 切片';
   el('dataIndex').max=nz-1;el('dataIndex').value=config.initialIndex??Math.floor((nz-1)/2);showSpatial();
   el('processNote').textContent=[a.fftNote||(!hasK?'DICOM 已保存空间域灰度，直接按层位置载入。':''),a.geometryNote].filter(Boolean).join(' ');
-  await volumeView.ready;
+  await volumeView.ready;data.displayReady=true;
   document.body.classList.remove('preparing-images');
   el('startupStatus').hidden=true;
 }
@@ -2115,7 +2637,7 @@ function announce(message,error=false){
 }
 function setBusy(value){
   busy=value;el('progressUpload').removeAttribute('value');el('progressUpload').hidden=!value;el('sourceFiles').disabled=el('sourceFolder').disabled=value;
-  if(activeDataset){updateFitAction();el('denoiseToggle').disabled=value;}
+  if(activeDataset){updateFitAction();el('denoiseToggle').disabled=value;el('denoiseStrength').disabled=value;el('runClassify').disabled=value;}
   el('runUpload').disabled=value||!selectedFiles.length;el('uploadArea').setAttribute('aria-busy',String(value));
 }
 function selectUpload(input){
@@ -2182,6 +2704,34 @@ function updateFitAction() {
   if (!models) el('fitStatus').textContent=config.fitStatusText ||
     (calibrated ? '点击生成，对当前数据执行跨层拟合。' : '请在导入区填写本次 FID 的三轴视野并重新处理，再生成拟合。');
 }
+async function classifyCurrentDataset(){
+  if(busy||!activeDataset)return;
+  const source=activeDataset;
+  if(source.config.spatialUnit!=='mm'){el('classifyStatus').textContent='分类需要毫米尺度，请补充采集参数或三轴视野。';return;}
+  setBusy(true);
+  el('classificationProgress').hidden=false;el('classificationProgress').removeAttribute('value');
+  el('classifyStatus').textContent='正在识别三维候选…';
+  try{
+    const result=await new Promise((resolve,reject)=>{
+      const url=URL.createObjectURL(new Blob([el('uploadWorker').textContent],{type:'text/javascript'}));
+      const worker=new Worker(url),done=()=>{worker.terminate();URL.revokeObjectURL(url);};
+      worker.onmessage=({data})=>{
+        if(data.type==='progress'){
+          el('classifyStatus').textContent=data.message;
+          if(Number.isFinite(data.completed)&&data.total>0){el('classificationProgress').max=data.total;el('classificationProgress').value=data.completed;}
+          return;
+        }
+        done();if(data.type==='classified')resolve(data);else reject(Error(data.message||'分类未完成。'));
+      };
+      worker.onerror=e=>{done();reject(Error(e.message||'分类未完成。'));};
+      const c=source.config;worker.postMessage({type:'classify',vox:source.vox,config:{shape:c.shape,spacing:displaySpacing(c),spatialUnit:c.spatialUnit,zPositions:c.zPositions,shear:c.shear,thickness:c.thickness}});
+    });
+    if(activeDataset!==source)return;
+    source.labels=result.labels;source.config.seedCandidates=result.candidates;source.classificationDone=true;
+    const view={...volumeView.getView(),materials:null};await remountDisplay(view);
+  }catch(error){el('classifyStatus').textContent=error.message;}
+  finally{setBusy(false);el('classificationProgress').hidden=true;}
+}
 async function fitCurrentDataset() {
   if (busy || !activeDataset) return;
   const source=activeDataset;
@@ -2197,6 +2747,7 @@ async function fitCurrentDataset() {
         try {
           worker=new Worker(url);
           worker.onmessage=({data})=>{
+            if(data.type==='progress'){el('fitStatus').textContent=data.message;return;}
             done();
             if(data.type==='fitted')resolve(data);
             else reject(Error(data.message||'拟合未完成。'));
@@ -2214,7 +2765,7 @@ async function fitCurrentDataset() {
       return;
     }
     const view={...volumeView.getView(),materials:null};
-    const next={...source,config:{...source.config,seedCandidates:fitted.candidates,fitStatusText:''},labels:fitted.labels};
+    const next={...source,classificationDone:true,config:{...source.config,seedCandidates:fitted.candidates,fitStatusText:''},labels:fitted.labels};
     await activateDataset(next,sourceLabel,view);
   } catch(error) {
     if(activeDataset===source){source.config.fitStatusText=error.message;el('fitStatus').textContent=error.message;}
