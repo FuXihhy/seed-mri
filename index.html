@@ -195,6 +195,20 @@
   .z-controls .axis-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 400; min-height: 44px; cursor: pointer; }
   .axis-toggle input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
   .z-controls .between { flex-wrap: wrap; }
+  .fourier-stage { background: #eaf0e9; }
+  .fourier-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 22px; text-align: center; }
+  .fourier-placeholder p { max-width: 29em; color: var(--muted); font-size: 13px; }
+  #fourierProgress { width: min(260px, 85%); height: 8px; accent-color: var(--accent); }
+  #fourierThree { touch-action: none; cursor: grab; }
+  #fourierThree:active { cursor: grabbing; }
+  .fourier-label { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); padding: 6px 9px; color: #e7efed; background: #112124db; border-left: 3px solid #80d7c6; font-size: 12px; pointer-events: none; }
+  @media (min-width: 760px) and (max-width: 1279px) {
+    .fourier-pane { grid-column: 1 / -1; width: calc((100% - clamp(18px, 2.3vw, 34px)) / 2); justify-self: center; order: 3; margin-top: 20px; }
+  }
+  @media (min-width: 1280px) {
+    main { max-width: 1840px; }
+    .viewer-images { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
 </style>
 </head>
 <body>
@@ -241,7 +255,7 @@
     <div class="viewer-panels">
       <div class="viewer-images">
         <section class="pane volume-pane" aria-labelledby="volHeading">
-          <div class="pane-head"><h3 id="volHeading">三维视图</h3></div>
+          <div class="pane-head"><h3 id="volHeading">三维视图 · 层间线性显示</h3></div>
           <div class="stage">
             <canvas id="three" tabindex="0" aria-label="三维体，方向键旋转，加减键缩放，Home 键复位。"></canvas>
             <div id="stageNote"><strong id="nearestLabel"></strong><span id="zLabel"></span></div>
@@ -251,6 +265,19 @@
               <button id="homeCam">复位视角</button>
             </div>
           </div>
+        </section>
+        <section class="pane fourier-pane" id="fourierPane" aria-labelledby="fourierHeading">
+          <div class="pane-head"><h3 id="fourierHeading">SE3D · 三维傅里叶重建</h3></div>
+          <div class="stage fourier-stage" id="fourierStage">
+            <canvas id="fourierThree" hidden tabindex="0" aria-label="完整三维 K 空间傅里叶重建，与原三维视图同步旋转、缩放和剖面。"></canvas>
+            <div class="fourier-placeholder" id="fourierPlaceholder">
+              <button id="runFourierVolume" type="button">生成三维傅里叶图像</button>
+              <progress id="fourierProgress" hidden max="100" value="0" aria-label="三维傅里叶重建进度"></progress>
+              <p id="fourierStatus" role="status">从完整三维 K 空间计算；生成后与左图同步查看。</p>
+            </div>
+            <div class="fourier-label" id="fourierPlaneInfo" hidden></div>
+          </div>
+          <p class="hint" id="fourierMethod">三轴补零加密后做三维逆变换；不混合相邻层幅度。补零不增加采集分辨率。</p>
         </section>
         <section class="pane slice-pane" aria-labelledby="sliceHeading">
           <div class="pane-head"><div class="slice-title"><h3 id="sliceHeading">当前横截面</h3><span class="meta" id="sliceOffset"></span></div><span class="hint" id="markerText" role="status"></span></div>
@@ -343,8 +370,8 @@
     <p class="hint">解压实验数据包，在「导入实验数据」中选择 1.fid 并点击「开始处理」，即可重新生成切片和三维图像。</p>
   </section>
 </main>
-<script id="acquisitionMetadata" type="application/json">{"6d5b236ed2173f892cd9abec5c07e6cbb609bbe2f42c2d382292b446236eb4da":{"parameters":{"FovX":90.0,"FovY":90.0,"FovZ":16.0,"SliceThickness":0.533333361,"PhaseEnSteps":192,"FreqEnSteps":256,"PhaseOversamplingNum":10,"SliceOversamplingNum":0,"AcqSlices":30,"Slices":30,"SlabSegments":30,"TR":600.0,"TE":17.93,"Averages":2,"P1":1200.0,"SW":20.0,"FinishTime":"2026-12-02T17:32:10.7264607+08:00","SequenceName":"3DSE4.seq","ScanName":"SE3D","SliceGap":0.0,"ImagePlane":2,"AngleX":0.0,"AngleY":0.0,"AngleZ":0.0,"OffsetX":0.0,"OffsetY":2.0,"OffsetZ":0.0,"SystemParameter":{"SFO1":21.017740021703773,"GyromagneticRatio":42.58}},"source":"SE3D.json","parameterFileSha256":"890d0091b6d5f89980485f06d06f2617d62be801604059a43b74883c2239bb3e"}}</script>
-<script id="config" type="application/json" data-example="true" data-example-src="assets/example-53306b8b17dd.bin" data-example-bytes="6511847">null</script>
+<script id="acquisitionMetadata" type="application/json">{"ffc817832c5be799d233f64f1d5ef72186969807d16c5cdb41e2dc7875573f72":{"firstBlockSha256":"ffc817832c5be799d233f64f1d5ef72186969807d16c5cdb41e2dc7875573f72","fingerprintScope":"first-complex-block-payload","parameters":{"FovX":90.0,"FovY":90.0,"FovZ":16.0,"SliceThickness":0.533333361,"PhaseEnSteps":192,"FreqEnSteps":256,"PhaseOversamplingNum":10,"SliceOversamplingNum":0,"AcqSlices":30,"Slices":30,"SlabSegments":30,"TR":600.0,"TE":17.93,"Averages":2,"P1":1200.0,"SW":20.0,"FinishTime":"2026-12-02T17:32:10.7264607+08:00","SequenceName":"3DSE4.seq","ScanName":"SE3D","SliceGap":0.0,"ImagePlane":2,"AngleX":0.0,"AngleY":0.0,"AngleZ":0.0,"OffsetX":0.0,"OffsetY":2.0,"OffsetZ":0.0,"SystemParameter":{"SFO1":21.017740021703773,"GyromagneticRatio":42.58}},"source":"SE3D.json","parameterFileSha256":"890d0091b6d5f89980485f06d06f2617d62be801604059a43b74883c2239bb3e"}}</script>
+<script id="config" type="application/json" data-example="true" data-example-src="assets/example-59ad5197609e.bin" data-example-bytes="6512106">null</script>
 <script id="pixels" type="application/octet-stream"></script>
 <script id="complexPixels" type="application/octet-stream"></script>
 <script id="denoiseWorker" type="text/plain">/* Display-only magnitude denoising, after complex Fourier interpolation.
@@ -534,6 +561,513 @@
   }
   globalThis.fourierDisplayPlane=fourierDisplayPlane;
 })();
+</script>
+<script id="fourierVolumeWorker" type="text/plain">/* Full three-axis inverse Fourier reconstruction from acquired complex K-space.
+ *
+ * Run this synchronous, DOM-free function in a dedicated Worker. Input is the
+ * FIRST acquired block only: interleaved real/imaginary values, [z,y,x] order,
+ * centred frequency bins k = i - floor(N/2). Input is never modified.
+ *
+ * fourierReconstructVolume(kspace, shapeZYX, {
+ *   factor: 2, recipe: {zStart, yShift, xShift, cropStart, phaseRows},
+ *   spacingZYX: [dz,dy,dx], onProgress: ({stage,progress,completed,total})=>{}
+ * }) -> {values:Float32Array,shape,spacing,...}
+ *
+ * This is NODE aligned: result[f*z,f*y,f*x] reproduces the corresponding
+ * native magnitude node. No magnitude interpolation, filtering or windowing.
+ * All axes are zero-filled BEFORE taking the magnitude. The normalization
+ * remains 1/(Nz*Ny*Nx), independent of factor. Complex Nyquist coefficients
+ * stay on their acquired signed frequency; no real/Hermitian splitting.
+ *
+ * Rendering: output node j lies at native coordinate j/f, not at the centre
+ * of the j-th uniformly subdivided native cell. For a cell-centred target
+ * pixel q at native coordinate (q+.5)/f-.5, sample this node grid at
+ * q-(f-1)/2. Do not stretch its node indices to [0,N-1]. Periodic full-grid
+ * interpolation is the DFT convention; cropping does not re-run the FFT.
+ */
+(() => {
+  'use strict';
+  const MAX_VOXELS = 16000000;
+  const mod = (a,n) => ((a%n)+n)%n;
+  function integer(value,name,min,max) {
+    if(!Number.isSafeInteger(value)||value<min||value>max)
+      throw new RangeError(`${name} must be an integer in [${min}, ${max}].`);
+    return value;
+  }
+  function radixPlan(n) {
+    const reverse=new Uint32Array(n),cosine=new Float64Array(Math.floor(n/2)),sine=new Float64Array(Math.floor(n/2));
+    for(let i=1;i<n;i++)reverse[i]=(reverse[i>>1]>>1)|((i&1)*(n>>1));
+    for(let i=0;i<n/2;i++){cosine[i]=Math.cos(2*Math.PI*i/n);sine[i]=Math.sin(2*Math.PI*i/n);}
+    return (re,im,sign) => {
+      for(let i=1;i<n;i++){const j=reverse[i];if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t;}}
+      for(let size=2;size<=n;size*=2){
+        const half=size/2,step=n/size;
+        for(let i=0;i<n;i+=size)for(let j=0;j<half;j++){
+          const a=i+j,b=a+half,c=cosine[j*step],s=sign*sine[j*step];
+          const r=c*re[b]-s*im[b],q=s*re[b]+c*im[b];
+          re[b]=re[a]-r;im[b]=im[a]-q;re[a]+=r;im[a]+=q;
+        }
+      }
+    };
+  }
+  // Reused Float64 line scratch; the volume stays Float32. Arbitrary sizes use
+  // Bluestein, so odd acquired dimensions need no truncation or rounding.
+  function inversePlan(n) {
+    const power=(n&(n-1))===0;let m=n;
+    if(!power){m=1;while(m<2*n-1)m*=2;}
+    const radix=radixPlan(m),ar=new Float64Array(m),ai=new Float64Array(m);
+    const c=new Float64Array(n),s=new Float64Array(n),br=new Float64Array(m),bi=new Float64Array(m);
+    if(!power){
+      for(let i=0;i<n;i++){
+        const angle=Math.PI*((i*i)%(2*n))/n;c[i]=Math.cos(angle);s[i]=Math.sin(angle);
+        br[i]=c[i];bi[i]=-s[i];if(i){br[m-i]=c[i];bi[m-i]=-s[i];}
+      }
+      radix(br,bi,-1);
+    }
+    return (re,im,start,stride) => {
+      if(power){
+        for(let i=0,j=start;i<n;i++,j+=stride){ar[i]=re[j];ai[i]=im[j];}
+        radix(ar,ai,1);
+        for(let i=0,j=start;i<n;i++,j+=stride){re[j]=ar[i]/n;im[j]=ai[i]/n;}
+        return;
+      }
+      ar.fill(0,n);ai.fill(0,n);
+      for(let i=0,j=start;i<n;i++,j+=stride){ar[i]=re[j]*c[i]-im[j]*s[i];ai[i]=re[j]*s[i]+im[j]*c[i];}
+      radix(ar,ai,-1);
+      for(let i=0;i<m;i++){const r=ar[i]*br[i]-ai[i]*bi[i];ai[i]=ar[i]*bi[i]+ai[i]*br[i];ar[i]=r;}
+      radix(ar,ai,1);
+      for(let i=0,j=start;i<n;i++,j+=stride){re[j]=(ar[i]*c[i]-ai[i]*s[i])/(m*n);im[j]=(ar[i]*s[i]+ai[i]*c[i])/(m*n);}
+    };
+  }
+  function fourierReconstructVolume(kspace,shapeZYX,options={}) {
+    if(!shapeZYX||shapeZYX.length!==3)throw new RangeError('Expected [z,y,x] source dimensions.');
+    if(!options||typeof options!=='object'||Array.isArray(options))throw new TypeError('Options must be an object.');
+    const [nz,ny,nx]=Array.from(shapeZYX,(n,i)=>integer(n,`shape[${i}]`,1,4096));
+    const sourceSize=nz*ny*nx,factor=integer(options.factor??2,'factor',1,2);
+    const [mz,my,mx]=[nz*factor,ny*factor,nx*factor],size=mz*my*mx;
+    if(size>MAX_VOXELS)throw new RangeError('Fourier reconstruction exceeds 16 million voxels.');
+    if(!kspace||kspace.length!==2*sourceSize)throw new RangeError('Interleaved complex K-space length does not match the source shape.');
+    const recipe=options.recipe??{};
+    if(!recipe||typeof recipe!=='object'||Array.isArray(recipe))throw new TypeError('Recipe must be an object.');
+    const phaseRows=integer(recipe.phaseRows??ny,'phaseRows',1,ny);
+    const cropStart=integer(recipe.cropStart??Math.floor((ny-phaseRows)/2),'cropStart',0,ny-phaseRows);
+    if((recipe.outputRows??phaseRows)!==phaseRows)throw new RangeError('Full Fourier reconstruction does not accept a magnitude-resampled outputRows grid.');
+    const zStart=integer(recipe.zStart??0,'zStart',0,nz-1);
+    const yShift=integer(recipe.yShift??0,'yShift',-4096,4096);
+    const xShift=integer(recipe.xShift??0,'xShift',-4096,4096);
+    let sourceSpacing=null;
+    if(options.spacingZYX!=null){
+      if(options.spacingZYX.length!==3)throw new RangeError('spacingZYX must contain three positive numbers.');
+      sourceSpacing=Array.from(options.spacingZYX);
+      if(sourceSpacing.some(s=>typeof s!=='number'||!Number.isFinite(s)||s<=0))throw new RangeError('spacingZYX must contain three positive numbers.');
+    }
+    if(options.onProgress!=null&&typeof options.onProgress!=='function')throw new TypeError('onProgress must be a function.');
+    const emit=(stage,progress,completed=0,total=0)=>options.onProgress?.({stage,progress,completed,total});
+    emit('validate',0);
+    for(let i=0;i<kspace.length;i++)if(!Number.isFinite(kspace[i]))throw new RangeError('K-space contains a non-finite sample.');
+    // Signed acquired frequencies go directly into unshifted padded FFT bins.
+    const map=(n,m)=>Int32Array.from({length:n},(_,i)=>mod(i-Math.floor(n/2),m));
+    const iz=map(nz,mz),iy=map(ny,my),ix=map(nx,mx);
+    const re=new Float32Array(size),im=new Float32Array(size),scale=factor**3;
+    const plane=my*mx;
+    for(let z=0;z<nz;z++){
+      for(let y=0;y<ny;y++){
+        const src=2*(z*ny+y)*nx,dst=iz[z]*plane+iy[y]*mx;
+        for(let x=0;x<nx;x++){re[dst+ix[x]]=kspace[src+2*x]*scale;im[dst+ix[x]]=kspace[src+2*x+1]*scale;}
+      }
+      emit('pad',.05+.05*(z+1)/nz,z+1,nz);
+    }
+    const xFFT=inversePlan(mx),yFFT=inversePlan(my),zFFT=inversePlan(mz);
+    // x: only populated ky/kz lines; y: only populated kz planes; z: all.
+    // This is a separable 3D IFFT, with no repeat plane transforms or FFT of
+    // known-zero padded rows. Each needed line is transformed exactly once.
+    for(let z=0;z<nz;z++){
+      for(let y=0;y<ny;y++)xFFT(re,im,iz[z]*plane+iy[y]*mx,1);
+      emit('ifft-x',.10+.18*(z+1)/nz,z+1,nz);
+    }
+    for(let z=0;z<nz;z++){
+      for(let x=0;x<mx;x++)yFFT(re,im,iz[z]*plane+x,mx);
+      emit('ifft-y',.28+.24*(z+1)/nz,z+1,nz);
+    }
+    for(let y=0;y<my;y++){
+      for(let x=0;x<mx;x++)zFFT(re,im,y*mx+x,plane);
+      if(y%4===0||y===my-1)emit('ifft-z',.52+.36*(y+1)/my,y+1,my);
+    }
+    // Magnitude first goes into re. Then im can be reused as the final rolled
+    // output without destroying any complex sample that is still needed.
+    for(let z=0;z<mz;z++){
+      const end=(z+1)*plane;
+      for(let i=z*plane;i<end;i++){
+        const amplitude=Math.hypot(re[i],im[i]);
+        re[i]=amplitude;
+        if(!Number.isFinite(re[i]))throw new RangeError('Fourier reconstruction overflowed Float32 storage.');
+      }
+      if(z%4===0||z===mz-1)emit('magnitude',.88+.06*(z+1)/mz,z+1,mz);
+    }
+    const rows=phaseRows*factor,outPlane=rows*mx,outSize=mz*outPlane;
+    const sx=Int32Array.from({length:mx},(_,x)=>mod(x-factor*xShift,mx));
+    const sy=Int32Array.from({length:rows},(_,y)=>factor*cropStart+mod(y-factor*yShift,rows));
+    for(let z=0;z<mz;z++){
+      const sourceZ=mod(z+factor*zStart,mz)*plane,targetZ=z*outPlane;
+      for(let y=0;y<rows;y++){
+        const from=sourceZ+sy[y]*mx,to=targetZ+y*mx;
+        for(let x=0;x<mx;x++)im[to+x]=re[from+sx[x]];
+      }
+      if(z%4===0||z===mz-1)emit('reorder',.94+.06*(z+1)/mz,z+1,mz);
+    }
+    const shape=[mz,rows,mx],spacing=sourceSpacing?.map(s=>s/factor)??null;
+    const result={
+      values:outSize===size?im:im.subarray(0,outSize),shape,factor,
+      sourceShape:[nz,ny,nx],sourceSpacing,spacing,
+      nativeShape:[nz,phaseRows,nx],coordinateConvention:'native-nodes',
+      nativeIndexScale:factor,nativeIndexOffset:[0,0,0],
+      cellCenteredIndexOffsetZYX:Array(3).fill(-(factor-1)/2),
+      periodicAxes:[true,phaseRows===ny,true],
+      physicalCellExtentZYX:sourceSpacing?[nz*sourceSpacing[0],phaseRows*sourceSpacing[1],nx*sourceSpacing[2]]:null,
+      recipe:{phaseRows,cropStart,outputRows:phaseRows,zStart,yShift,xShift},
+      transformAxes:[0,1,2],normalization:'1 / acquired complex sample count',
+      estimatedWorkBytes:2*size*Float32Array.BYTES_PER_ELEMENT,
+    };
+    emit('complete',1,outSize,outSize);
+    return result;
+  }
+  globalThis.fourierReconstructVolume=fourierReconstructVolume;
+})();
+</script>
+<script>/* Independent display of an already reconstructed, node-aligned 3D Fourier volume.
+ * No FFT, native-volume modification, classification, or magnitude z interpolation.
+ * Geometry and view coordinates are always those of sourceConfig's native grid.
+ */
+(() => {
+  'use strict';
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const cubic=(a,b,c,d,t)=>b+.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));
+
+  function createFourierVolumeView(canvas,sourceConfig,result,options={}) {
+    if(!canvas?.getContext)throw new TypeError('A canvas is required for the Fourier volume view.');
+    let values=result?.values;
+    const nativeShape=sourceConfig.shape?.map(Number),shape=result?.shape?.map(Number);
+    if(!nativeShape||!shape||nativeShape.length!==3||shape.length!==3||
+      ![...nativeShape,...shape].every(n=>Number.isSafeInteger(n)&&n>0)||nativeShape[0]<2)
+      throw new RangeError('The Fourier volume requires a valid three-dimensional native grid.');
+    if(!(values instanceof Float32Array)||values.length!==shape.reduce((a,b)=>a*b,1))
+      throw new TypeError('Fourier values must match the dense Float32 grid.');
+    const factor=Number(result.nativeIndexScale??result.factor);
+    if(!Number.isSafeInteger(factor)||factor<1||shape.some((n,i)=>n!==factor*nativeShape[i])||
+      result.coordinateConvention!=='native-nodes'||result.nativeIndexOffset?.some(n=>n!==0))
+      throw new RangeError('The Fourier display requires a uniform native-node-aligned volume.');
+    const [nz,ny,nx]=nativeShape,[denseZ,denseY,denseX]=shape,plane=denseY*denseX;
+    const spacing=sourceConfig.spacing||[1,1,1], [dz,dy,dx]=spacing;
+    if(!spacing.every(n=>Number.isFinite(n)&&n>0))throw new RangeError('Invalid native voxel spacing.');
+    const centers=sourceConfig.zPositions?.map(z=>z-sourceConfig.zPositions[0])||Array.from({length:nz},(_,k)=>k*dz);
+    if(centers.length!==nz||centers.some((z,k)=>!Number.isFinite(z)||Math.abs(z-k*dz)>Math.max(1e-6,dz*1e-4)))
+      throw new RangeError('A complete SE3D Fourier volume requires uniformly spaced z positions.');
+    const endZ=centers[nz-1],zMid=endZ/2,unit=sourceConfig.spatialUnit==='voxel'?'体素':'mm';
+    const fullBox=[0,ny,0,nx],sampleBox=sourceConfig.viewBox||fullBox;
+    const [shearX,shearY]=sourceConfig.shear||[0,0];
+    const peaks=new Float32Array(denseZ);
+    let globalPeak=0;
+    for(let k=0;k<denseZ;k++){
+      let peak=0;
+      for(let i=k*plane,end=i+plane;i<end;i++){
+        const value=values[i];
+        if(!Number.isFinite(value)||value<0)throw new RangeError('Fourier magnitudes must be finite and nonnegative.');
+        peak=Math.max(peak,value);
+      }
+      peaks[k]=peak;globalPeak=Math.max(globalPeak,peak);
+    }
+    const cutoff=clamp(Number(sourceConfig.cutoff)||0,0,globalPeak);
+    const opacitySpan=Math.max((globalPeak-cutoff)*.42,globalPeak*.05,Number.EPSILON);
+    const state={z:centers[clamp(sourceConfig.initialIndex??Math.floor((nz-1)/2),0,nz-1)],
+      yaw:-.34,elevation:.77,zoom:1,cut:true,cropped:true,globalOpacity:1,
+      windowFactor:1,reverseZ:false,marker:null};
+    const context=canvas.getContext('2d',{alpha:false});
+    const raster=document.createElement('canvas'),rasterContext=raster.getContext('2d',{alpha:false});
+    const capCanvas=document.createElement('canvas'),capContext=capCanvas.getContext('2d');
+    let frameRequest=0,settleTimer=0,destroyed=false,fastRequested=false,drag=null;
+    let resolveReady,rejectReady,initialFrame=true;
+    const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
+
+    function getPlaneInfo() {
+      const sourceZ=state.reverseZ?endZ-state.z:state.z;
+      const denseIndex=clamp(Math.floor(sourceZ/dz*factor+.5),0,(nz-1)*factor);
+      const nativeIndex=denseIndex/factor,sampledSourceZ=nativeIndex*dz;
+      return {requestedZ:state.z,sampledZ:state.reverseZ?endZ-sampledSourceZ:sampledSourceZ,
+        nativeIndex,denseIndex,sourceZ,sampledSourceZ,peak:peaks[denseIndex],
+        nearestSourceLayer:Math.floor(nativeIndex+.5)+1,unit};
+    }
+    function denseIndexAtDisplayZ(z) {
+      const sourceZ=state.reverseZ?endZ-z:z;
+      return clamp(Math.floor(sourceZ/dz*factor+.5),0,denseZ-1);
+    }
+    function sampleBilinear(k,gx,gy) {
+      const x=clamp(gx*factor,0,denseX-1),y=clamp(gy*factor,0,denseY-1);
+      const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j,bx=Math.min(i+1,denseX-1),by=Math.min(j+1,denseY-1);
+      const p=k*plane,a=values[p+j*denseX+i],b=values[p+j*denseX+bx],c=values[p+by*denseX+i],d=values[p+by*denseX+bx];
+      return (1-v)*(a+u*(b-a))+v*(c+u*(d-c));
+    }
+    function sampleCap(k,gx,gy) {
+      const x=clamp(gx*factor,0,denseX-1),y=clamp(gy*factor,0,denseY-1);
+      const ix=Math.floor(x),iy=Math.floor(y),u=x-ix,v=y-iy,p=k*plane;
+      const x0=Math.max(0,ix-1),x1=ix,x2=Math.min(denseX-1,ix+1),x3=Math.min(denseX-1,ix+2);
+      const y0=p+Math.max(0,iy-1)*denseX,y1=p+iy*denseX,y2=p+Math.min(denseY-1,iy+1)*denseX,y3=p+Math.min(denseY-1,iy+2)*denseX;
+      const signal=cubic(cubic(values[y0+x0],values[y0+x1],values[y0+x2],values[y0+x3],u),
+        cubic(values[y1+x0],values[y1+x1],values[y1+x2],values[y1+x3],u),
+        cubic(values[y2+x0],values[y2+x1],values[y2+x2],values[y2+x3],u),
+        cubic(values[y3+x0],values[y3+x1],values[y3+x2],values[y3+x3],u),v);
+      return clamp(signal,Math.min(values[y1+x1],values[y1+x2],values[y2+x1],values[y2+x2]),
+        Math.max(values[y1+x1],values[y1+x2],values[y2+x1],values[y2+x2]));
+    }
+    function intersection(direction,origin,half) {
+      if(Math.abs(direction)<1e-9)return Math.abs(origin)<=half?[-Infinity,Infinity]:[1,0];
+      const a=(-half-origin)/direction,b=(half-origin)/direction;
+      return a<b?[a,b]:[b,a];
+    }
+    function draw(fast=false) {
+      if(destroyed)return;
+      const w=canvas.clientWidth,h=canvas.clientHeight;
+      if(!w||!h)return;
+      const ratio=Math.min(devicePixelRatio||1,2),cw=Math.round(w*ratio),ch=Math.round(h*ratio);
+      if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;
+      const sx=state.reverseZ?-shearX:shearX,sy=state.reverseZ?-shearY:shearY;
+      const [top,bottom,left,right]=state.cropped?sampleBox:fullBox;
+      const cx=(left+right-1)/2,cy=(top+bottom-1)/2,mmW=(right-left)*dx,mmH=(bottom-top)*dy;
+      const hx=mmW/2,hy=mmH/2,fullZ=nz*dz,info=getPlaneInfo(),cap=info.sampledZ-zMid;
+      const zLow=-zMid-dz/2,zHigh=state.cut?cap:zMid+dz/2,zCentre=(zLow+zHigh)/2,hz=(zHigh-zLow)/2;
+      const scene=Math.hypot(mmW+Math.abs(sx)*fullZ,mmH+Math.abs(sy)*fullZ,fullZ);
+      const span=Math.max(Math.max(mmW+Math.abs(sx)*fullZ,mmH+Math.abs(sy)*fullZ)*1.38,fullZ*1.29);
+      const scale=Math.min(w,h)/span*state.zoom,centerX=w/2,centerY=h/2;
+      const ca=Math.cos(state.yaw),sa=Math.sin(state.yaw),cb=Math.cos(state.elevation),sb=Math.sin(state.elevation);
+      const rx=ca,ry=sa,ux=-sb*sa,uy=sb*ca,uz=cb,nxx=cb*sa,nyy=-cb*ca,nzz=sb;
+      const vz=-nzz,vx=-nxx-sx*vz,vy=-nyy-sy*vz;
+      const quality=fast?.42:.84,cols=Math.max(1,Math.round(w*quality)),rows=Math.max(1,Math.round(h*quality));
+      if(raster.width!==cols)raster.width=cols;if(raster.height!==rows)raster.height=rows;
+      const image=rasterContext.createImageData(cols,rows),pixels=image.data;
+      const step=Math.max(Math.min(dx,dy,dz)/factor*(fast?1.65:1.05),scene/(fast?145:300));
+      const alphaScale=.72*step/Math.min(dx,dy),upper=info.peak*state.windowFactor;
+      const fade=Math.max(info.peak*.025,Number.EPSILON);
+      for(let row=0;row<rows;row++){
+        const y=(centerY-(row+.5)/quality)/scale;
+        for(let col=0;col<cols;col++){
+          const x=((col+.5)/quality-centerX)/scale,oz=y*uz+nzz*scene;
+          const ox=x*rx+y*ux+nxx*scene-sx*oz,oy=x*ry+y*uy+nyy*scene-sy*oz;
+          const hitX=intersection(vx,ox,hx),hitY=intersection(vy,oy,hy),hitZ=intersection(vz,oz-zCentre,hz);
+          const begin=Math.max(hitX[0],hitY[0],hitZ[0]),end=Math.min(hitX[1],hitY[1],hitZ[1]);
+          let light=0,transmission=1;
+          if(begin<=end){
+            let gx=cx+(ox+begin*vx)/dx,gy=cy-(oy+begin*vy)/dy,z=oz+begin*vz+zMid;
+            if(fast&&state.cut&&vz<0&&Math.abs(z-info.sampledZ)<1e-5){
+              const signal=sampleCap(info.denseIndex,gx,gy),cover=state.globalOpacity*clamp(signal/fade,0,1);
+              light=cover*255*clamp(signal/(upper||1),0,1);transmission=1-cover;
+            }
+            for(let distance=begin;distance<=end&&transmission>.04;distance+=step,gx+=vx*step/dx,gy-=vy*step/dy,z+=vz*step){
+              const signal=sampleBilinear(denseIndexAtDisplayZ(z),gx,gy);
+              if(signal<=cutoff)continue;
+              const alpha=(1-Math.exp(-clamp((signal-cutoff)/opacitySpan,0,1)*alphaScale))*state.globalOpacity;
+              light+=transmission*alpha*(70+185*Math.sqrt(clamp(signal/(globalPeak||1),0,1)));
+              transmission*=1-alpha;
+            }
+          }
+          const i=4*(row*cols+col);
+          pixels[i]=light+22*transmission;pixels[i+1]=light+39*transmission;pixels[i+2]=light+45*transmission;pixels[i+3]=255;
+        }
+      }
+      rasterContext.putImageData(image,0,0);context.setTransform(ratio,0,0,ratio,0,0);
+      context.imageSmoothingEnabled=true;context.imageSmoothingQuality='low';context.drawImage(raster,0,0,w,h);
+      if(!fast&&state.cut&&vz<0){
+        if(capCanvas.width!==cw)capCanvas.width=cw;if(capCanvas.height!==ch)capCanvas.height=ch;
+        const capImage=capContext.createImageData(cw,ch),rgba=capImage.data;
+        for(let row=0;row<ch;row++){
+          const y=(centerY-(row+.5)/ratio)/scale;
+          for(let col=0;col<cw;col++){
+            const x=((col+.5)/ratio-centerX)/scale,oz=y*uz+nzz*scene;
+            const ox=x*rx+y*ux+nxx*scene-sx*oz,oy=x*ry+y*uy+nyy*scene-sy*oz;
+            const distance=(cap-oz)/vz,px=ox+distance*vx,py=oy+distance*vy;
+            if(distance<0||px < -hx||px > hx||py < -hy||py > hy)continue;
+            const signal=sampleCap(info.denseIndex,cx+px/dx,cy-py/dy);
+            const opacity=state.globalOpacity*clamp(signal/fade,0,1),gray=255*clamp(signal/(upper||1),0,1),i=4*(row*cw+col);
+            rgba[i]=rgba[i+1]=rgba[i+2]=gray;rgba[i+3]=255*opacity;
+          }
+        }
+        capContext.putImageData(capImage,0,0);context.drawImage(capCanvas,0,0,w,h);
+      }
+      const project=(x,y,z)=>{const wx=x+sx*z,wy=y+sy*z;return[centerX+(rx*wx+ry*wy)*scale,centerY-(ux*wx+uy*wy+uz*z)*scale];};
+      if(state.cut){
+        context.strokeStyle='#80d7c6';context.lineWidth=1;context.beginPath();
+        [[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].forEach(([x,y],i)=>{const p=project(x,y,cap);if(i)context.lineTo(...p);else context.moveTo(...p);});
+        context.closePath();context.stroke();
+        const m=state.marker;
+        if(m&&vz<0&&m.row>=top&&m.row<bottom&&m.col>=left&&m.col<right){
+          const [x,y]=project((m.col-cx)*dx,(cy-m.row)*dy,cap);context.strokeStyle='#ffc46b';context.lineWidth=1.8;
+          context.beginPath();context.arc(x,y,5,0,Math.PI*2);context.stroke();
+        }
+      }
+      const nominal=Math.min(mmW,w/scale)/4,power=10**Math.floor(Math.log10(nominal)),base=nominal/power;
+      const bar=(base<2?1:base<5?2:5)*power,x=15,y=h-17;
+      context.strokeStyle='#cfdfde';context.fillStyle='#f4f7f5';context.lineWidth=1;context.font='11px sans-serif';
+      context.beginPath();context.moveTo(x,y-3);context.lineTo(x,y);context.lineTo(x+bar*scale,y);context.lineTo(x+bar*scale,y-3);context.stroke();
+      context.fillText(Number(bar.toPrecision(3))+' '+unit,x,y-5);
+      if(initialFrame){initialFrame=false;resolveReady();}
+      options.onPlaneInfo?.(info);
+    }
+    function schedule(fast=false) {
+      if(destroyed)return;
+      fastRequested=fast;
+      if(!frameRequest)frameRequest=requestAnimationFrame(()=>{
+        frameRequest=0;
+        try{draw(fastRequested);}catch(error){if(initialFrame){initialFrame=false;rejectReady(error);}options.onError?.(error);}
+      });
+      clearTimeout(settleTimer);
+      if(fast)settleTimer=setTimeout(()=>schedule(false),145);
+    }
+    function setView(view={},fast=false) {
+      for(const name of ['yaw','elevation','zoom','z','windowFactor','globalOpacity'])if(Number.isFinite(view[name]))state[name]=view[name];
+      for(const name of ['cut','cropped','reverseZ'])if(typeof view[name]==='boolean')state[name]=view[name];
+      if(Object.hasOwn(view,'marker'))state.marker=view.marker?{row:view.marker.row,col:view.marker.col}:null;
+      state.z=clamp(state.z,0,endZ);state.elevation=clamp(state.elevation,-1.55,1.55);state.zoom=clamp(state.zoom,.55,3);
+      state.windowFactor=clamp(state.windowFactor,.05,1.8);state.globalOpacity=clamp(state.globalOpacity,0,1);
+      schedule(fast);return getPlaneInfo();
+    }
+    const emit=()=>options.onViewChange?.({...state,marker:state.marker?{...state.marker}:null});
+    const listeners=[];
+    function listen(type,fn,opts){canvas.addEventListener(type,fn,opts);listeners.push([type,fn,opts]);}
+    const oldTouchAction=canvas.style.touchAction;
+    if(options.interactive!==false){
+      canvas.style.touchAction='none';
+      listen('pointerdown',event=>{if(drag||event.button!==0)return;drag={id:event.pointerId,x:event.clientX,y:event.clientY};canvas.setPointerCapture(event.pointerId);});
+      listen('pointermove',event=>{if(!drag||event.pointerId!==drag.id)return;state.yaw-=(event.clientX-drag.x)*.011;state.elevation=clamp(state.elevation+(event.clientY-drag.y)*.01,-1.55,1.55);drag.x=event.clientX;drag.y=event.clientY;schedule(true);emit();});
+      const endDrag=()=>{drag=null;schedule();};listen('pointerup',endDrag);listen('pointercancel',endDrag);listen('lostpointercapture',endDrag);
+      listen('wheel',event=>{event.preventDefault();state.zoom=clamp(state.zoom*Math.exp(-clamp(event.deltaY,-120,120)*.0015),.55,3);schedule(true);emit();},{passive:false});
+      listen('keydown',event=>{
+        const actions={ArrowLeft:()=>state.yaw-=.12,ArrowRight:()=>state.yaw+=.12,ArrowUp:()=>state.elevation=clamp(state.elevation+.12,-1.55,1.55),ArrowDown:()=>state.elevation=clamp(state.elevation-.12,-1.55,1.55),'+':()=>state.zoom=clamp(state.zoom*1.1,.55,3),'=':()=>state.zoom=clamp(state.zoom*1.1,.55,3),'-':()=>state.zoom=clamp(state.zoom/1.1,.55,3),Home:()=>{state.yaw=-.34;state.elevation=.77;state.zoom=1;}};
+        if(actions[event.key]){event.preventDefault();actions[event.key]();schedule(true);emit();}
+      });
+    }
+    const observer=new ResizeObserver(()=>schedule());observer.observe(canvas);
+    schedule();
+    return {ready,setView,getPlaneInfo,resize:()=>schedule(),destroy(){
+      if(destroyed)return;destroyed=true;observer.disconnect();cancelAnimationFrame(frameRequest);clearTimeout(settleTimer);
+      for(const args of listeners)canvas.removeEventListener(...args);canvas.style.touchAction=oldTouchAction;
+      if(drag&&canvas.hasPointerCapture?.(drag.id))canvas.releasePointerCapture(drag.id);drag=null;
+      if(initialFrame){initialFrame=false;resolveReady();}values=null;
+      raster.width=raster.height=capCanvas.width=capCanvas.height=1;
+    }};
+  }
+  globalThis.createFourierVolumeView=createFourierVolumeView;
+})();
+</script>
+<script>/* Optional, original-K-space SE3D reconstruction. No reference images are used. */
+'use strict';
+function createFourierComparison(data, getView, changeView) {
+  const byId=id=>document.getElementById(id);
+  const pane=byId('fourierPane'),canvas=byId('fourierThree');
+  const placeholder=byId('fourierPlaceholder'),button=byId('runFourierVolume');
+  const progress=byId('fourierProgress'),status=byId('fourierStatus'),info=byId('fourierPlaneInfo');
+  const source=data.config.fourierSource;
+  let renderer=null,worker=null,workerUrl=null,disposed=false,running=false;
+  const abort=new AbortController();
+  function setProgress(percent,message){
+    if(disposed)return;
+    progress.hidden=false;progress.value=Math.max(0,Math.min(100,percent));status.textContent=message;
+  }
+  function sync(view){
+    if(disposed||!renderer||!view)return;
+    renderer.setView(view);
+    const p=renderer.getPlaneInfo?.();
+    if(p){
+      const unit=data.config.spatialUnit==='voxel'?'体素':'mm';
+      const requested=p.requestedZ??view.z,sampled=p.sampledZ??requested;
+      info.textContent=(view.cut?'剖面':'完整样品')+' · z = '+Number(sampled.toFixed(4))+' '+unit+
+        (Math.abs(requested-sampled)>1e-7?'（最近傅里叶采样面）':'');
+    }
+  }
+  async function showResult(result){
+    if(disposed)return;
+    canvas.hidden=false;info.hidden=false;placeholder.hidden=true;
+    renderer=createFourierVolumeView(canvas,data.config,result,{onViewChange:view=>changeView(view)});
+    sync(getView());
+    await renderer.ready;
+    if(disposed)return;
+    const [nz,ny,nx]=result.shape;
+    byId('fourierMethod').textContent='完整 K 空间 → '+(result.factor>1?'三轴补零 → ':'')+'三维逆变换 → 幅度；'+nx+' × '+ny+' × '+nz+' 采样。原始灰度，不套用分类、拟合或去噪。'+(result.factor>1?'补零不增加采集分辨率。':'当前数据量较大，保留原始网格。');
+  }
+  async function readRawK(){
+    if(data.fourierKspace)return data.fourierKspace.slice();
+    let buffer;
+    if(source.data){
+      const text=atob(source.data),bytes=new Uint8Array(text.length);
+      for(let i=0;i<text.length;i++)bytes[i]=text.charCodeAt(i);
+      buffer=bytes.buffer;
+    }else if(source.url){
+      setProgress(0,'正在读取原始三维 K 空间…');
+      const response=await fetch(source.url,{signal:abort.signal,cache:'force-cache'});
+      if(!response.ok)throw Error('原始 K 空间加载失败（HTTP '+response.status+'）。');
+      const total=source.bytes||Number(response.headers.get('content-length')),chunks=[];
+      let loaded=0;
+      const reader=response.body.getReader();
+      for(;;){
+        const next=await reader.read();if(next.done)break;
+        loaded+=next.value.byteLength;chunks.push(next.value);
+        if(total>0)setProgress(15*Math.min(1,loaded/total),'正在读取原始三维 K 空间… '+Math.min(100,Math.round(100*loaded/total))+'%');
+      }
+      let blob=new Blob(chunks);
+      if(source.compression==='gzip'){
+        if(typeof DecompressionStream==='undefined')throw Error('此浏览器不支持解压，请使用较新的浏览器。');
+        buffer=await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      }else buffer=await blob.arrayBuffer();
+    }else throw Error('此数据集没有原始三维 K 空间。');
+    abort.signal.throwIfAborted();
+    if(buffer.byteLength!==source.shape.reduce((a,b)=>a*b,1)*8)throw Error('原始 K 空间字节数与采集矩阵不符。');
+    if(new Uint8Array(new Uint16Array([1]).buffer)[0]!==1){
+      const bytes=new Uint8Array(buffer);for(let i=0;i<bytes.length;i+=4)bytes.subarray(i,i+4).reverse();
+    }
+    return new Float32Array(buffer);
+  }
+  function stopWorker(){worker?.terminate();worker=null;if(workerUrl)URL.revokeObjectURL(workerUrl);workerUrl=null;}
+  async function run(){
+    if(disposed||running)return;
+    running=true;button.disabled=true;pane.setAttribute('aria-busy','true');
+    try{
+      const raw=await readRawK();if(disposed)return;
+      setProgress(15,'正在计算完整三维逆傅里叶变换…');
+      const result=await new Promise((resolve,reject)=>{
+        const dispatch=`\nself.onmessage=({data})=>{try{const result=fourierReconstructVolume(data.raw,data.shape,{factor:data.shape.reduce((a,b)=>a*b,1)*8<=16000000?2:1,recipe:data.recipe,spacingZYX:data.spacing,onProgress:(...args)=>self.postMessage({type:'progress',args})});self.postMessage({type:'ready',result},[result.values.buffer]);}catch(error){self.postMessage({type:'error',message:error.message||String(error)});}};`;
+        workerUrl=URL.createObjectURL(new Blob([byId('fourierVolumeWorker').textContent,dispatch],{type:'text/javascript'}));
+        worker=new Worker(workerUrl);
+        worker.onerror=e=>{stopWorker();reject(Error(e.message||'三维傅里叶重建失败。'));};
+        worker.onmessage=({data:message})=>{
+          if(message.type==='progress'){
+            const [a,b,c]=message.args;
+            const value=typeof a==='object'?a:null;
+            const fraction=value?(value.progress??value.fraction??(value.completed/(value.total||1))):(typeof a==='number'?a/(typeof b==='number'&&b>1?b:1):0);
+            const stages={'validate':'检查原始复数数据','pad':'三轴 K 空间补零','ifft-x':'读出方向逆傅里叶变换','ifft-y':'相位编码方向逆傅里叶变换','ifft-z':'第三编码方向逆傅里叶变换','magnitude':'计算三维幅度','reorder':'对应原始空间坐标','complete':'计算完成'};
+            setProgress(15+80*Math.max(0,Math.min(1,fraction)),stages[value?.stage]||value?.message||'正在计算三维傅里叶变换…');return;
+          }
+          stopWorker();
+          if(message.type==='ready')resolve(message.result);else reject(Error(message.message||'三维傅里叶重建失败。'));
+        };
+        worker.postMessage({raw,shape:source.shape,recipe:source.recipe,spacing:source.spacingZYX||data.config.spacing},[raw.buffer]);
+      });
+      if(disposed)return;
+      data.fourierVolumeResult=result;setProgress(100,'正在绘制三维图像…');
+      await showResult(result);
+    }catch(error){
+      if(disposed||abort.signal.aborted)return;
+      renderer?.destroy();renderer=null;canvas.hidden=true;info.hidden=true;placeholder.hidden=false;
+      status.textContent=/fetch|network|load failed/i.test(error.message||'')?'原始 K 空间加载失败，请检查网络后重试。':error.message||'计算未完成，请重试。';progress.hidden=true;button.textContent='重新生成';
+    }finally{
+      stopWorker();running=false;
+      if(!disposed){button.disabled=false;pane.removeAttribute('aria-busy');}
+    }
+  }
+  button.onclick=run;
+  if(!source||data.config.sequence?.toUpperCase()!=='SE3D'){
+    button.hidden=true;status.textContent='此对照需要含原始三维 K 空间的 SE3D FID。';
+  }else if(data.fourierVolumeResult){
+    showResult(data.fourierVolumeResult).catch(error=>{if(!disposed)status.textContent=error.message;});
+  }
+  return {sync,run,destroy(){disposed=true;abort.abort();stopWorker();renderer?.destroy();renderer=null;}};
+}
 </script>
 <script>/* Coherent FID slice display. Raw reconstruction and labels stay on native grid. */
 function createSliceDisplay(data,onChange=()=>{}) {
@@ -783,7 +1317,7 @@ function reverseVolumeDisplay(config,vox,labels) {
   if(config.landmark)result.landmark={...config.landmark,index:flip(config.landmark.index)};
   return {config:result,vox:reversePlanes(vox),labels:reversePlanes(labels)};
 }
-function mountVolume(config,vox,labels,reverseZ=false,sourceVox=vox,sliceDisplay=null) {
+function mountVolume(config,vox,labels,reverseZ=false,sourceVox=vox,sliceDisplay=null,onViewChange=null) {
 const denoising=sourceVox!==vox;
 if(reverseZ)({config,vox,labels}=reverseVolumeDisplay(config,vox,labels));
 el('reverseZ').checked=reverseZ;
@@ -1266,6 +1800,7 @@ let pending=0, settle=0, fastRequested=false;
 let finishInitialFrame, failInitialFrame;
 const ready = new Promise((resolve,reject)=>{finishInitialFrame=resolve;failInitialFrame=reject;});
 function scheduleVolume(fast=false){
+  if(onViewChange)onViewChange(viewState());
   fastRequested=fast;
   if(!pending) pending=requestAnimationFrame(()=>{
     pending=0;
@@ -1297,7 +1832,7 @@ function update(fast=false, keepNumber=false){
   el('nearestLabel').textContent=nearest;
   el('zLabel').textContent='z = '+fmtZ(state.z)+' '+unit+' · '+label;
   el('sliceOffset').textContent=exact?'第 '+sourceLayer(at.nearest)+' / '+depth+' 层':label;
-  el('volHeading').textContent=isolatedFit()?'黄豆拟合外形':'三维视图';
+  el('volHeading').textContent=isolatedFit()?'黄豆拟合外形':'三维视图 · 层间线性显示';
   slider.value=state.z;
   slider.setAttribute('aria-valuetext','z '+fmtZ(state.z)+' '+unit+'，'+nearest+'，'+label);
   if(!keepNumber) number.value=fmt(state.z,6);
@@ -1474,12 +2009,13 @@ el('globalOpacity').oninput=event=>{
   el('globalOpacityVal').textContent=event.target.value+'%';update(true);
 };
 const observer=new ResizeObserver(()=>{drawPlane();scheduleVolume()});observer.observe(document.querySelector('.viewer-panels'));
+function viewState(){return {reverseZ,materials:{visible:[...visible],inverted:[...inverted],colors:[...classColors],opacity:[...classOpacity],colored:state.colored,fit:el('fitOverlay').checked,filter:el('filterMode').value},z:state.z,yaw:state.yaw,elevation:state.elevation,zoom:state.zoom,
+    upper:state.upper,windowFactor:state.windowFactor,windowPeak:state.windowPeak,cut:state.cut,cropped:state.box===sampleBox,globalOpacity:state.globalOpacity,marker:state.marker?{...state.marker}:null};}
 update();
 return {
   ready,
   refreshDisplay(){windowZ=NaN;update();},
-  getView(){return {reverseZ,materials:{visible:[...visible],inverted:[...inverted],colors:[...classColors],opacity:[...classOpacity],colored:state.colored,fit:el('fitOverlay').checked,filter:el('filterMode').value},z:state.z,yaw:state.yaw,elevation:state.elevation,zoom:state.zoom,
-    upper:state.upper,windowFactor:state.windowFactor,windowPeak:state.windowPeak,cut:state.cut,cropped:state.box===sampleBox,globalOpacity:state.globalOpacity,marker:state.marker?{...state.marker}:null};},
+  getView:viewState,
   restoreView(saved){
     const {cropped,reverseZ:direction,materials,upper,windowFactor,windowPeak,...camera}=saved;
     if(materials){
@@ -1712,40 +2248,45 @@ function acquisitionGeometry(metadata,shape) {
     acquiredFovXYZMm:[shape[2]*spacing[2],shape[1]*spacing[1],shape[0]*spacing[0]],
     sliceThicknessMm:optional('SliceThickness'),trMs:optional('TR'),teMs:optional('TE')};
 }
-async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMetadata=null) {
+async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMetadata=null,geometryCatalog=null) {
   const header=new DataView(await file.slice(0,24).arrayBuffer());
   if(header.byteLength<24||header.getUint32(0,true)!==300)throw Error('当前浏览器读取 NIUMAG 300 版 FID。');
   const s1=header.getUint32(4,true),s2=header.getUint32(8,true),headLen=header.getUint32(12,true);
   if(headLen!==16||header.getUint32(16,true)||header.getUint32(20,true)||s1<12||24+s1+s2+16>file.size)
     throw Error('FID 段长或格式不符合当前仪器的导出布局。');
-  const info=new DataView(await file.slice(24,24+Math.min(s1,8192)).arrayBuffer());
-  const sequenceOffset=8+2*info.getUint32(4,true);
-  if(sequenceOffset+4>info.byteLength)throw Error('FID 序列说明缺失。');
-  const seqBytes=2*info.getUint32(sequenceOffset,true);
-  if(seqBytes<2||sequenceOffset+4+seqBytes>info.byteLength)throw Error('FID 序列名称缺失。');
-  const sequence=new TextDecoder('utf-16le').decode(new Uint8Array(info.buffer,sequenceOffset+4,seqBytes)).replace(/\0/g,'').trim();
+  const titleLength=new DataView(await file.slice(28,32).arrayBuffer()).getUint32(0,true);
+  const sequenceOffset=32+2*titleLength;
+  if(sequenceOffset+4>24+s1)throw Error('FID 序列说明缺失。');
+  const seqBytes=2*new DataView(await file.slice(sequenceOffset,sequenceOffset+4).arrayBuffer()).getUint32(0,true);
+  if(seqBytes<2||sequenceOffset+4+seqBytes>24+s1||seqBytes>8192)throw Error('FID 序列名称缺失。');
+  const sequence=new TextDecoder('utf-16le').decode(await file.slice(sequenceOffset+4,sequenceOffset+4+seqBytes).arrayBuffer()).replace(/\0/g,'').trim();
   if(!['SE3D','SE2D'].includes(sequence.toUpperCase()))throw Error('当前浏览器支持 SE3D、SE2D，文件标记为 '+sequence+'。');
   const is3d=sequence.toUpperCase()==='SE3D',start=24+s1+s2;
-  let offset=start,blocks=0,shape,total;
-  while(offset<file.size) {
-    const h=new DataView(await file.slice(offset,offset+16).arrayBuffer());
-    if(h.byteLength!==16)throw Error('FID 块头截断。');
-    const nx=h.getUint32(0,true),ny=h.getUint32(4,true),nz=h.getUint32(8,true),groups=h.getUint32(12,true);
-    const count=nx*ny*nz;
-    if(nx<2||ny<2||nz<2||groups!==1||count>16000000||offset+16+8*count>file.size)throw Error('需要尺寸完整、单组且至少两层的三维 FID 数据。');
-    if(blocks===0){shape=[nz,ny,nx];total=count;}
-    else if(shape[0]!==nz||shape[1]!==ny||shape[2]!==nx)throw Error('FID 的各块矩阵不一致。');
-    offset+=16+8*count;blocks++;
-  }
+  const h=new DataView(await file.slice(start,start+16).arrayBuffer());
+  if(h.byteLength!==16)throw Error('FID 首块头截断。');
+  const shape=[h.getUint32(8,true),h.getUint32(4,true),h.getUint32(0,true)],groups=h.getUint32(12,true);
+  const total=shape.reduce((a,b)=>a*b,1);
+  if(shape.some(n=>n<2)||groups!==1||total>16000000||start+16+8*total>file.size)throw Error('需要尺寸完整、单组且至少两层的三维 FID 数据。');
   const [nz,ny,nx]=shape,plane=ny*nx;
   // Geometry comes from acquisition metadata, never from a reference image.
   // Validate it before the transform, but do not use it to change sampled values.
-  const geometry=acquisitionGeometry(acquisitionMetadata,shape);
   const input=new DataView(await file.slice(start+16,start+16+total*8).arrayBuffer());
+  // Only hash the raw first block. Later blocks may contain instrument outputs.
+  if(self.crypto?.subtle){
+    const digest=await self.crypto.subtle.digest('SHA-256',input.buffer);
+    fingerprint=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+  }
+  if(!acquisitionMetadata&&fingerprint&&geometryCatalog&&Object.hasOwn(geometryCatalog,fingerprint)){
+    const entry=geometryCatalog[fingerprint];
+    acquisitionMetadata={parameters:entry.parameters,source:entry.source||'采集参数 JSON',sourceKind:'catalog'};
+  }
+  const geometry=acquisitionGeometry(acquisitionMetadata,shape);
+  const rawK=is3d?new Float32Array(total*2):null;
   const re=new Float64Array(total),im=new Float64Array(total),kbytes=new Uint8Array(total);
   let maxK=0;
   for(let i=0;i<total;i++){
     re[i]=input.getFloat32(8*i,true);im[i]=input.getFloat32(8*i+4,true);
+    if(rawK){rawK[2*i]=re[i];rawK[2*i+1]=im[i];}
     if(!Number.isFinite(re[i])||!Number.isFinite(im[i]))throw Error('FID 中出现非有限复数。');
     maxK=Math.max(maxK,Math.hypot(re[i],im[i]));
   }
@@ -1787,14 +2328,14 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
     :'尚无三轴 FOV，按重建网格显示，坐标为体素；层号未与仪器核对。';
   const cropText=plan.phaseRows===ny?'保留全部相位行':'空间域相位行 '+plan.cropStart+'–'+(plan.cropStart+plan.phaseRows-1)+'（共 '+plan.phaseRows+' 行）';
   const result=buildResult(vox,{title:file.name,shape:outputShape,sequence,spacing,thickness:geometry?.sliceThicknessMm,spatialUnit:resolvedFov?'mm':'voxel',
-    zPositions:Array.from({length:nz},(_,z)=>z*spacing[0]),acquisition:{kind:'fid',name:file.name,sha256:fingerprint,
+    zPositions:Array.from({length:nz},(_,z)=>z*spacing[0]),acquisition:{kind:'fid',name:file.name,firstBlockSha256:fingerprint,fingerprintScope:'first-complex-block-payload',otherBlocksRead:false,
     acquiredShape:[...shape],reconstructedShape:outputShape,fovMm:resolvedFov?[resolvedFov[1],resolvedFov[0]]:undefined,
     fovXYZMm:resolvedFov??undefined,nominalFovXYZMm:geometry?.nominalFovXYZMm,
     acquisitionGeometry:geometry??undefined,geometrySource:plan.geometrySource,geometrySourceFile:geometry?.source,
     spacingConvention:geometry&&plan.geometrySource!=='user'?'nominal-acquisition-grid':undefined,
     sliceThicknessMm:geometry?.sliceThicknessMm,trMs:geometry?.trMs,teMs:geometry?.teMs,
     reconstruction:plan,geometryNote,
-    fftNote:'首个复数块／共 '+blocks+' 块（其他块用途未经确认）；'+(is3d?'三维逆傅里叶变换':'逐层二维逆傅里叶变换')+'、取幅度；'+cropText+
+    fftNote:'仅读取首个原始复数块；'+(is3d?'三维逆傅里叶变换':'逐层二维逆傅里叶变换')+'、取幅度；'+cropText+
       (plan.outputRows!==plan.phaseRows?'，三次插值至 '+nx+' × '+plan.outputRows:'')+'。'+
       '显示原点从原始 IFFT 第 '+plan.zStart+' 层开始。原始 K 空间保持完整。',
     kspace:{shape:[...shape],axis:is3d?'kz':'slice',floorDb:-60}}},kbytes);
@@ -1812,6 +2353,12 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
     }
     result.complex=complex;
     result.config.acquisition.complexDisplay={version:1,shape:[...outputShape],dtype:'complex64-le',layout:'interleaved',coordinateConvention:'native-display-grid'};
+  }
+  if(is3d){
+    result.fourierKspace=rawK;
+    result.config.fourierSource={version:1,shape:[...shape],dtype:'complex64-le',layout:'interleaved',
+      coordinateConvention:'centered-acquired-kspace',transformAxes:[0,1,2],recipe:plan,spacingZYX:[...spacing],
+      firstBlockSha256:fingerprint,transport:'memory',compression:'none'};
   }
   return result;
 }
@@ -2398,10 +2945,6 @@ self.onmessage=async({data})=>{
       throw Error('请选择一个 FID，可同时选择一个对应的采集参数 JSON；或者选择同一序列的 DICOM 文件。');
     status(fid?'正在读取 FID 头和首个复数数据块…':'正在检查 DICOM 的切片方向和位置…');
     let fingerprint=null;
-    if(fid&&self.crypto?.subtle){
-      const digest=await self.crypto.subtle.digest('SHA-256',await fid.arrayBuffer());
-      fingerprint=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
-    }
     let metadata=null;
     if(fid&&jsonFiles.length){
       let parameters;
@@ -2410,17 +2953,15 @@ self.onmessage=async({data})=>{
       metadata={parameters,source:jsonFiles[0].name,sourceKind:'upload'};
     }else if(fid&&acquisitionParameters!==undefined&&acquisitionParameters!==null){
       metadata={parameters:acquisitionParameters,source:'采集参数 JSON',sourceKind:'parameters'};
-    }else if(fid&&fingerprint&&geometryCatalog&&Object.hasOwn(geometryCatalog,fingerprint)){
-      const entry=geometryCatalog[fingerprint];
-      metadata={parameters:entry.parameters,source:entry.source||'采集参数 JSON',sourceKind:'catalog'};
     }
-    const {config,vox,kbytes,complex}=fid?await readFID(fid,fov,reconstruction,fingerprint,metadata):await readDICOM(files);
+    const {config,vox,kbytes,complex,fourierKspace}=fid?await readFID(fid,fov,reconstruction,fingerprint,metadata,geometryCatalog):await readDICOM(files);
     const labels = null;
     const buffers = [vox.buffer];
     if (kbytes) buffers.push(kbytes.buffer);
     if (complex) buffers.push(complex.buffer);
+    if (fourierKspace) buffers.push(fourierKspace.buffer);
     if (labels) buffers.push(labels.buffer);
-    self.postMessage({type:'ready',config,vox,kbytes,complex,labels,matchesEmbedded:false},buffers);
+    self.postMessage({type:'ready',config,vox,kbytes,complex,fourierKspace,labels,matchesEmbedded:false},buffers);
   }catch(error){self.postMessage({type:'error',message:error.message||String(error)});}
 };
 
@@ -2454,7 +2995,14 @@ SOFTWARE.
 <script>/* Dataset selection, reconstruction and coordinated views. */
 'use strict';
 const originalVolumeControls=el('volumeTools').innerHTML;
-let activeDataset=null,volumeView=null;
+let activeDataset=null,volumeView=null,fourierComparison=null;
+function syncFourierView(view){fourierComparison?.sync(view);}
+function bindFourierComparison(){
+  fourierComparison?.destroy();
+  fourierComparison=createFourierComparison(activeDataset,()=>volumeView?.getView(),view=>{
+    if(volumeView)volumeView.restoreView({...volumeView.getView(),...view});
+  });
+}
 let displayGain=1;
 let localService=false, selectedFiles=[],busy=false,spatialCropped=false;
 let exampleLoad=null;
@@ -2501,10 +3049,15 @@ function bindVolumeActions(){
   updateFitAction();
 }
 async function remountDisplay(view){
+  fourierComparison?.destroy();fourierComparison=null;
   volumeView.dispose();el('volumeTools').innerHTML=originalVolumeControls;
   const {config,vox,labels}=activeDataset;
-  volumeView=mountVolume(config,displayValues(),labels,view.reverseZ,vox,activeDataset.sliceDisplay);
+  volumeView=mountVolume(config,displayValues(),labels,view.reverseZ,vox,activeDataset.sliceDisplay,syncFourierView);
   volumeView.restoreView(view);bindVolumeActions();
+  bindFourierComparison();
+  const [nz,ny,nx]=config.shape;
+  el('dataset').textContent=config.acquisition?.name||config.title||'当前数据集';
+  el('acquisition').textContent=[config.sequence,nx+' × '+ny+' × '+nz+'（x、y、z）'].filter(Boolean).join(' · ');
   await volumeView.ready;
 }
 async function toggleDenoising(){
@@ -2590,15 +3143,17 @@ async function activateDataset(data, source = '已导入', view = null) {
   const {config,vox}=data,[nz,ny,nx]=config.shape;
   if(!data.labels)data.labels=new Uint8Array(vox.length);
   if(!data.slicePeaks)data.slicePeaks=slicePeaks(vox,config.shape);
+  fourierComparison?.destroy();fourierComparison=null;
   if(volumeView){volumeView.dispose();volumeView=null;el('volumeTools').innerHTML=originalVolumeControls;}
   activeDataset?.sliceDisplay?.dispose();
   spatialCropped=!!config.viewBox?.some((n,i)=>n!==[0,ny,0,nx][i]);el('dataCrop').hidden=!spatialCropped;
   activeDataset=data;data.displayReady=false;displayGain=view?.windowFactor||1;
   data.sliceDisplay=createSliceDisplay(data,()=>{if(activeDataset===data&&data.displayReady){volumeView?.refreshDisplay();showSpatial();}});
   if(data.sliceDisplay)await data.sliceDisplay.ensure(config.initialIndex??Math.floor((nz-1)/2)).catch(error=>{data.displayError=error.message;});
-  volumeView=mountVolume(config,displayValues(data),data.labels,view?.reverseZ || false,vox,data.sliceDisplay);
+  volumeView=mountVolume(config,displayValues(data),data.labels,view?.reverseZ || false,vox,data.sliceDisplay,syncFourierView);
   if (view) volumeView.restoreView(view);
   bindVolumeActions();
+  bindFourierComparison();
   const a=config.acquisition||{}, meta=[];
   el('datasetSource').textContent=source;
   el('dataset').textContent=a.name||config.title||'当前数据集';
