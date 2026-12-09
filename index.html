@@ -183,11 +183,18 @@
   label[for=denoiseToggle]:has(input:disabled) { opacity: .6; cursor: wait; }
   .viewer-images :is(.stage, .image) { width: 100%; height: auto; aspect-ratio: 1; }
   .viewer-images canvas { position: absolute; inset: 0; }
+  .viewer-images { inline-size: min(100%, 1200px); margin-inline: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: clamp(10px, 1.8vw, 22px); row-gap: 0; }
+  .viewer-images > .pane { display: grid; grid-row: span 3; grid-template-rows: auto auto 1fr; grid-template-rows: subgrid; }
+  .viewer-settings { inline-size: min(100%, 1200px); margin-inline: auto; }
+  .viewer-images.native-only { grid-template-columns: repeat(2, minmax(0, 1fr)); max-inline-size: 840px; }
+  @media (max-width: 700px) {
+    .viewer-images, .viewer-images.native-only { grid-template-columns: minmax(0, 1fr); max-inline-size: 450px; row-gap: 16px; }
+    .viewer-images > .pane { display: block; grid-row: auto; }
+  }
+  #fourierSlice { cursor: crosshair; }
+  .viewer-images .fourier-slice-stage:has(canvas[hidden]) { background: #eaf0e9; }
   @media (min-width: 760px) {
-    .viewer-images, .viewer-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-    .viewer-settings { align-items: stretch; }
-    .viewer-images { grid-template-rows: auto auto auto; row-gap: 0; }
-    .viewer-images > .pane { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; }
+    .viewer-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
   }
   .preparing-images :is(#datasetSection, #volumeTools) { visibility: hidden; }
   #startupStatus { margin-top: 18px; color: var(--muted); font-size: 14px; }
@@ -202,12 +209,16 @@
   #fourierThree { touch-action: none; cursor: grab; }
   #fourierThree:active { cursor: grabbing; }
   .fourier-label { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); padding: 6px 9px; color: #e7efed; background: #112124db; border-left: 3px solid #80d7c6; font-size: 12px; pointer-events: none; }
-  @media (min-width: 760px) and (max-width: 1279px) {
-    .fourier-pane { grid-column: 1 / -1; width: calc((100% - clamp(18px, 2.3vw, 34px)) / 2); justify-self: center; order: 3; margin-top: 20px; }
-  }
-  @media (min-width: 1280px) {
-    main { max-width: 1840px; }
-    .viewer-images { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 570px) {
+    .viewer-images .pane-head { align-content: end; gap: 2px 6px; margin-bottom: 5px; }
+    .viewer-images h3 { font-size: 14px; }
+    .viewer-images .fourier-placeholder { gap: 5px; padding: 8px; }
+    .fourier-placeholder p, #markerText { font-size: 11px; }
+    #stageNote, .fourier-label { left: 4px; top: 4px; max-width: calc(100% - 8px); padding: 2px 5px; }
+    #nearestLabel { font-size: 11px; }
+    #zLabel, .fourier-label { font-size: 10px; }
+    .viewer-images .tools { right: 4px; bottom: 4px; gap: 2px; }
+    .viewer-images .tools button { min-height: 24px; padding: 2px 5px; font-size: 11px; }
   }
 </style>
 </head>
@@ -255,7 +266,7 @@
     <div class="viewer-panels">
       <div class="viewer-images">
         <section class="pane volume-pane" aria-labelledby="volHeading">
-          <div class="pane-head"><h3 id="volHeading">三维视图 · 层间线性显示</h3></div>
+          <div class="pane-head"><h3 id="volHeading">层间线性插值 · 三维像</h3></div>
           <div class="stage">
             <canvas id="three" tabindex="0" aria-label="三维体，方向键旋转，加减键缩放，Home 键复位。"></canvas>
             <div id="stageNote"><strong id="nearestLabel"></strong><span id="zLabel"></span></div>
@@ -267,19 +278,26 @@
           </div>
         </section>
         <section class="pane fourier-pane" id="fourierPane" aria-labelledby="fourierHeading">
-          <div class="pane-head"><h3 id="fourierHeading">SE3D · 三维傅里叶重建</h3></div>
+          <div class="pane-head"><h3 id="fourierHeading">三维傅里叶变换 · 三维像</h3></div>
           <div class="stage fourier-stage" id="fourierStage">
             <canvas id="fourierThree" hidden tabindex="0" aria-label="完整三维 K 空间傅里叶重建，与原三维视图同步旋转、缩放和剖面。"></canvas>
             <div class="fourier-placeholder" id="fourierPlaceholder">
               <button id="runFourierVolume" type="button">生成三维傅里叶图像</button>
               <progress id="fourierProgress" hidden max="100" value="0" aria-label="三维傅里叶重建进度"></progress>
-              <p id="fourierStatus" role="status">从完整三维 K 空间计算；生成后与左图同步查看。</p>
+              <p id="fourierStatus" role="status">从完整 SE3D K 空间生成三维像和横截面。</p>
             </div>
             <div class="fourier-label" id="fourierPlaneInfo" hidden></div>
           </div>
           <p class="hint" id="fourierMethod">三轴补零加密后做三维逆变换；不混合相邻层幅度。补零不增加采集分辨率。</p>
         </section>
-        <section class="pane slice-pane" aria-labelledby="sliceHeading">
+        <section id="fourierSlicePane" class="pane slice-pane" aria-labelledby="fourierSliceHeading">
+          <div class="pane-head"><div class="slice-title"><h3 id="fourierSliceHeading">傅里叶横截面</h3><span class="meta" id="fourierSliceInfo"></span></div></div>
+          <div class="image fourier-slice-stage">
+            <canvas id="fourierSlice" hidden tabindex="0" aria-label="三维傅里叶幅度体的当前横截面。点击可标记位置，左右方向键可切层。"></canvas>
+            <div class="fourier-placeholder" id="fourierSliceEmpty"><p>生成三维傅里叶图像后，在这里查看对应截面。</p></div>
+          </div>
+        </section>
+        <section id="nativeSlicePane" class="pane slice-pane" hidden aria-labelledby="sliceHeading">
           <div class="pane-head"><div class="slice-title"><h3 id="sliceHeading">当前横截面</h3><span class="meta" id="sliceOffset"></span></div><span class="hint" id="markerText" role="status"></span></div>
           <div class="image"><canvas id="raw" tabindex="0" aria-label="当前横截面，点击标记位置，左右键跳到相邻层。"></canvas></div>
           <p class="hint" id="sliceGeometry"></p>
@@ -958,13 +976,113 @@
 </script>
 <script>/* Optional, original-K-space SE3D reconstruction. No reference images are used. */
 'use strict';
+function createFourierSection(canvas, config, result, onSelect) {
+  const context = canvas.getContext('2d', {alpha:false});
+  const [, nativeRows, nativeCols] = config.shape;
+  const [, denseRows, denseCols] = result.shape;
+  const [, dy, dx] = displaySpacing(config);
+  const fullBox = [0, nativeRows, 0, nativeCols];
+  const factor = result.factor;
+  let selectedView, planeInfo, hitBox, sampled, lastRaster = '', lastPaint = '';
+
+  function paint() {
+    if (!planeInfo || !canvas.clientWidth || !canvas.clientHeight) return;
+    const cssWidth = canvas.clientWidth, cssHeight = canvas.clientHeight;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.round(cssWidth * ratio), height = Math.round(cssHeight * ratio);
+    const [top, bottom, left, right] = (selectedView.cropped && config.viewBox) || fullBox;
+    const extentX = (right - left) * dx, extentY = (bottom - top) * dy;
+    const scale = Math.min((cssWidth - 16) / extentX, (cssHeight - 12) / extentY);
+    const pw = Math.max(1, Math.round(extentX * scale * ratio));
+    const ph = Math.max(1, Math.round(extentY * scale * ratio));
+    const x = Math.round((width - pw) / 2), y = Math.round((height - ph) / 2);
+    hitBox = {x:x / ratio, y:y / ratio, w:pw / ratio, h:ph / ratio, top, bottom, left, right};
+    const rasterKey = [planeInfo.denseIndex, top, bottom, left, right, pw, ph].join(',');
+    const upper = (planeInfo.peak || 1) * (selectedView.windowFactor || 1);
+    const marker = selectedView.marker;
+    const paintKey = [rasterKey, upper, width, height, ratio, marker?.row, marker?.col].join(',');
+    if (paintKey === lastPaint) return;
+    if (lastRaster !== rasterKey) {
+      const planeSize = denseRows * denseCols;
+      const planeStart = planeInfo.denseIndex * planeSize;
+      // A dense node at f*i represents native centre i. Edges are a half
+      // native voxel either side of the terminal centres, including at a crop.
+      sampled = sampleDisplayPlane(result.values.subarray(planeStart, planeStart + planeSize),
+        denseCols, denseRows, pw, ph, {
+          xBounds: [(left - 0.5) * factor, (right - 0.5) * factor],
+          yBounds: [(top - 0.5) * factor, (bottom - 0.5) * factor],
+          wrapX: result.periodicAxes[2], wrapY: result.periodicAxes[1]
+        });
+      lastRaster = rasterKey;
+    }
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.fillStyle = '#10191d';
+    context.fillRect(0, 0, cssWidth, cssHeight);
+    const image = context.createImageData(pw, ph);
+    const contrast = 255 / upper;
+    for (let i = 0; i < sampled.length; i++) {
+      const index = 4 * i;
+      image.data[index] = image.data[index + 1] = image.data[index + 2] = sampled[i] * contrast;
+      image.data[index + 3] = 255;
+    }
+    context.putImageData(image, x, y);
+    if (marker && marker.row >= top && marker.row < bottom && marker.col >= left && marker.col < right) {
+      context.beginPath();
+      context.strokeStyle = '#ffc46b';
+      context.lineWidth = 1.8;
+      context.arc(hitBox.x + (marker.col - left + 0.5) * hitBox.w / (right-left),
+        hitBox.y + (marker.row - top + 0.5) * hitBox.h / (bottom-top), 5, 0, 2 * Math.PI);
+      context.stroke();
+    }
+    const quarter = extentX / 4, power = 10 ** Math.floor(Math.log10(quarter));
+    const base = quarter / power, bar = (base < 2 ? 1 : base < 5 ? 2 : 5) * power;
+    const barX = hitBox.x + 8, barY = hitBox.y + hitBox.h - 9, endX = barX + bar * scale;
+    context.strokeStyle = '#cfdfde'; context.fillStyle = '#f4f7f5'; context.font = '11px sans-serif';
+    context.lineWidth = 1; context.beginPath(); context.moveTo(barX, barY - 3);
+    context.lineTo(barX, barY); context.lineTo(endX, barY); context.lineTo(endX, barY - 3);
+    context.stroke(); context.fillText(Number(bar.toPrecision(3)) + ' ' + planeInfo.unit, barX, barY - 5);
+    lastPaint = paintKey;
+  }
+  function clicked(event) {
+    if (!hitBox) return;
+    const rect = canvas.getBoundingClientRect();
+    const {x, y, w, h, top, bottom, left, right} = hitBox;
+    const u = (event.clientX - rect.left - x) / w, v = (event.clientY - rect.top - y) / h;
+    if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || u >= 1 || v < 0 || v >= 1) return;
+    onSelect({marker:{row:top + Math.floor(v * (bottom - top)), col:left + Math.floor(u * (right - left))},cut:true});
+  }
+  function keydown(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      canvas.ownerDocument.getElementById(event.key === 'ArrowLeft' ? 'prev' : 'next')?.click();
+    }
+  }
+  const observer = new ResizeObserver(paint);
+  observer.observe(canvas);
+  canvas.addEventListener('click', clicked);
+  canvas.addEventListener('keydown', keydown);
+  return {
+    update(view, plane) { selectedView = view; planeInfo = plane; paint(); },
+    destroy() {
+      observer.disconnect();
+      canvas.removeEventListener('click', clicked);
+      canvas.removeEventListener('keydown', keydown);
+      sampled = null;
+    }
+  };
+}
 function createFourierComparison(data, getView, changeView) {
   const byId=id=>document.getElementById(id);
   const pane=byId('fourierPane'),canvas=byId('fourierThree');
   const placeholder=byId('fourierPlaceholder'),button=byId('runFourierVolume');
   const progress=byId('fourierProgress'),status=byId('fourierStatus'),info=byId('fourierPlaneInfo');
   const source=data.config.fourierSource;
-  let renderer=null,worker=null,workerUrl=null,disposed=false,running=false;
+  const sliceCanvas=byId('fourierSlice'),sliceInfo=byId('fourierSliceInfo'),sliceEmpty=byId('fourierSliceEmpty');
+  let renderer=null,section=null,worker=null,workerUrl=null,disposed=false,running=false;
   const abort=new AbortController();
   function setProgress(percent,message){
     if(disposed)return;
@@ -979,12 +1097,25 @@ function createFourierComparison(data, getView, changeView) {
       const requested=p.requestedZ??view.z,sampled=p.sampledZ??requested;
       info.textContent=(view.cut?'剖面':'完整样品')+' · z = '+Number(sampled.toFixed(4))+' '+unit+
         (Math.abs(requested-sampled)>1e-7?'（最近傅里叶采样面）':'');
+      const result=data.fourierVolumeResult;
+      let readout='傅里叶面 '+(p.denseIndex+1)+' / '+result.shape[0]+' · z = '+Number(sampled.toFixed(4))+' '+unit;
+      if(view.marker){
+        const {row,col}=view.marker,[,rows,cols]=result.shape, f=result.factor;
+        if(Number.isInteger(row)&&Number.isInteger(col)&&row>=0&&row*f<rows&&col>=0&&col*f<cols){
+          const value=result.values[(p.denseIndex*rows+row*f)*cols+col*f];
+          readout+=' · 第 '+(row+1)+' 行，第 '+(col+1)+' 列，幅度 '+Number(value.toPrecision(4));
+        }
+      }
+      sliceInfo.textContent=readout;
+      section?.update(view,p);
     }
   }
   async function showResult(result){
     if(disposed)return;
     canvas.hidden=false;info.hidden=false;placeholder.hidden=true;
     renderer=createFourierVolumeView(canvas,data.config,result,{onViewChange:view=>changeView(view)});
+    sliceCanvas.hidden=false;sliceEmpty.hidden=true;
+    section=createFourierSection(sliceCanvas,data.config,result,changeView);
     sync(getView());
     await renderer.ready;
     if(disposed)return;
@@ -1053,7 +1184,10 @@ function createFourierComparison(data, getView, changeView) {
       await showResult(result);
     }catch(error){
       if(disposed||abort.signal.aborted)return;
-      renderer?.destroy();renderer=null;canvas.hidden=true;info.hidden=true;placeholder.hidden=false;
+      renderer?.destroy();renderer=null;section?.destroy();section=null;
+      sliceCanvas.hidden=true;sliceInfo.textContent='';sliceEmpty.hidden=false;
+      sliceEmpty.textContent='重试三维傅里叶重建后显示截面。';
+      canvas.hidden=true;info.hidden=true;placeholder.hidden=false;
       status.textContent=/fetch|network|load failed/i.test(error.message||'')?'原始 K 空间加载失败，请检查网络后重试。':error.message||'计算未完成，请重试。';progress.hidden=true;button.textContent='重新生成';
     }finally{
       stopWorker();running=false;
@@ -1063,10 +1197,11 @@ function createFourierComparison(data, getView, changeView) {
   button.onclick=run;
   if(!source||data.config.sequence?.toUpperCase()!=='SE3D'){
     button.hidden=true;status.textContent='此对照需要含原始三维 K 空间的 SE3D FID。';
+    sliceEmpty.textContent='当前数据集没有 SE3D 原始 K 空间。';
   }else if(data.fourierVolumeResult){
     showResult(data.fourierVolumeResult).catch(error=>{if(!disposed)status.textContent=error.message;});
   }
-  return {sync,run,destroy(){disposed=true;abort.abort();stopWorker();renderer?.destroy();renderer=null;}};
+  return {sync,run,destroy(){disposed=true;abort.abort();stopWorker();renderer?.destroy();renderer=null;section?.destroy();section=null;}};
 }
 </script>
 <script>/* Coherent FID slice display. Raw reconstruction and labels stay on native grid. */
@@ -1166,22 +1301,27 @@ function createSliceDisplay(data,onChange=()=>{}) {
   const axisCache = new Map();
   const maxPixels = 16777216;
 
-  function axisWeights(sourceCount, targetCount) {
-    const key = sourceCount + ':' + targetCount;
+  function axisWeights(sourceCount, targetCount, bounds, periodic = false) {
+    // Bounds are the two outer pixel edges measured in source sample indices.
+    const [start, end] = bounds ?? [-0.5, sourceCount - 0.5];
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start)
+      throw new RangeError('Invalid source bounds for display resampling.');
+    const key = [sourceCount, targetCount, start, end, periodic].join(':');
     if (axisCache.has(key)) return axisCache.get(key);
     const indices = new Int32Array(targetCount * 4);
     const weights = new Float64Array(targetCount * 4);
     const lower = new Int32Array(targetCount), upper = new Int32Array(targetCount);
     for (let j = 0; j < targetCount; j++) {
-      // Map pixel centres, with the outermost input centres replicated at edges.
-      const coordinate = Math.max(0, Math.min(sourceCount - 1,
-        (j + 0.5) * sourceCount / targetCount - 0.5));
+      const position = (j + 0.5) * (end - start) / targetCount + start;
+      const coordinate = periodic ? position : Math.max(0, Math.min(sourceCount - 1, position));
       const base = Math.floor(coordinate), t = coordinate - base;
       const t2 = t * t, t3 = t2 * t, p = j * 4;
-      lower[j] = base; upper[j] = Math.min(base + 1, sourceCount - 1);
       for (let k = 0; k < 4; k++) {
-        indices[p + k] = Math.max(0, Math.min(sourceCount - 1, base + k - 1));
+        const index = base + k - 1;
+        indices[p + k] = periodic ? ((index % sourceCount) + sourceCount) % sourceCount :
+          Math.max(0, Math.min(sourceCount - 1, index));
       }
+      lower[j] = indices[p + 1]; upper[j] = indices[p + 2];
       weights[p] = -0.5 * t + t2 - 0.5 * t3;
       weights[p + 1] = 1 - 2.5 * t2 + 1.5 * t3;
       weights[p + 2] = 0.5 * t + 2 * t2 - 1.5 * t3;
@@ -1193,7 +1333,7 @@ function createSliceDisplay(data,onChange=()=>{}) {
     return result;
   }
 
-  function sampleDisplayPlane(values, srcW, srcH, outW, outH) {
+  function sampleDisplayPlane(values, srcW, srcH, outW, outH, mapping = null) {
     for (const size of [srcW, srcH, outW, outH]) {
       if (!Number.isSafeInteger(size) || size < 1) {
         throw new RangeError('Display plane dimensions must be positive integers.');
@@ -1208,8 +1348,9 @@ function createSliceDisplay(data,onChange=()=>{}) {
     for (let i = 0; i < values.length; i++) {
       if (!Number.isFinite(values[i])) throw new RangeError('Display plane contains a non-finite value.');
     }
-    if (srcW === outW && srcH === outH) return new Float32Array(values);
-    const x = axisWeights(srcW, outW), y = axisWeights(srcH, outH);
+    if (!mapping && srcW === outW && srcH === outH) return new Float32Array(values);
+    const x = axisWeights(srcW, outW, mapping?.xBounds, mapping?.wrapX);
+    const y = axisWeights(srcH, outH, mapping?.yBounds, mapping?.wrapY);
     const horizontal = new Float64Array(srcH * outW);
     const output = new Float32Array(outH * outW);
     for (let row = 0; row < srcH; row++) {
@@ -1318,6 +1459,10 @@ function reverseVolumeDisplay(config,vox,labels) {
   return {config:result,vox:reversePlanes(vox),labels:reversePlanes(labels)};
 }
 function mountVolume(config,vox,labels,reverseZ=false,sourceVox=vox,sliceDisplay=null,onViewChange=null) {
+const hasFourierSource = Boolean(config.fourierSource && config.sequence?.toUpperCase() === 'SE3D');
+el('nativeSlicePane').hidden = hasFourierSource;
+el('fourierPane').hidden = el('fourierSlicePane').hidden = !hasFourierSource;
+el('volumeTools').querySelector('.viewer-images').classList.toggle('native-only', !hasFourierSource);
 const denoising=sourceVox!==vox;
 if(reverseZ)({config,vox,labels}=reverseVolumeDisplay(config,vox,labels));
 el('reverseZ').checked=reverseZ;
@@ -1574,6 +1719,7 @@ const raw = el('raw'), three = el('three');
 const rawCtx = raw.getContext('2d',{alpha:false}), ctx = three.getContext('2d',{alpha:false});
 let rawRect = null, smoothPlaneCache = null;
 function drawPlane() {
+  if(hasFourierSource) return;
   const {w,h,ratio} = viewSize(raw);
   const geom = boxDimensions();
   const {top,bottom,left,right,mmW,mmH} = geom;
@@ -1832,7 +1978,7 @@ function update(fast=false, keepNumber=false){
   el('nearestLabel').textContent=nearest;
   el('zLabel').textContent='z = '+fmtZ(state.z)+' '+unit+' · '+label;
   el('sliceOffset').textContent=exact?'第 '+sourceLayer(at.nearest)+' / '+depth+' 层':label;
-  el('volHeading').textContent=isolatedFit()?'黄豆拟合外形':'三维视图 · 层间线性显示';
+  el('volHeading').textContent=isolatedFit()?'黄豆拟合外形':'层间线性插值 · 三维像';
   slider.value=state.z;
   slider.setAttribute('aria-valuetext','z '+fmtZ(state.z)+' '+unit+'，'+nearest+'，'+label);
   if(!keepNumber) number.value=fmt(state.z,6);
@@ -1849,7 +1995,7 @@ function update(fast=false, keepNumber=false){
     const offset=at.nearest*planeSize+row*width+col, material=labels[offset];
     const id=instances[offset];
     el('markerText').textContent='标记点'+(exact?(isFID?'原始重建幅度 ':'原始采集灰度 '):'原始插值灰度 ')+signalText(signal)+denoisedText+'（第 '+(row+1)+' 行，第 '+(col+1)+' 列）'+(candidates.counts[1]||candidates.counts[2]?' · '+classNames[material]+(id?' #'+id:''):'')+'。';
-  }else el('markerText').textContent='点击横截面，可在两幅图上标记同一位置。';
+  }else el('markerText').textContent='点击横截面可标记同一位置。';
   syncMaterialControls();
   drawPlane();scheduleVolume(fast);
 }
@@ -1901,6 +2047,7 @@ el('landmark').onclick=()=>{
   state.marker={row:m.row,col:m.col};state.box=sampleBox;resetCamera();setZ(centers[m.index]);
 };
 raw.addEventListener('click',event=>{
+  if(!rawRect)return;
   const rect=raw.getBoundingClientRect(),{x,y,dw,dh}=rawRect;
   const a=(event.clientX-rect.left-x)/dw,b=(event.clientY-rect.top-y)/dh;
   if(a<0||a>=1||b<0||b>=1)return;
