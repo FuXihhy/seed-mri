@@ -174,6 +174,17 @@
   .data-label { justify-content:space-between; }
   .data-label output,.data-label label,.dataset-caption { font-size:12px; color:var(--muted); }
   .dataset-caption { margin:6px 0; }
+  .dataset-heading { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  #acquisitionInfo { box-sizing:border-box; width:min(32rem,calc(100% - 28px)); max-height:85dvh; overflow:auto; overscroll-behavior:contain; border:1px solid var(--line); border-radius:9px; padding:20px; color:var(--ink); background:#fbfcf8; }
+  #acquisitionInfo::backdrop { background:rgb(11 28 30 / .45); overflow:hidden; overscroll-behavior:contain; }
+  .info-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  #acquisitionInfo h2 { font-size:20px; }
+  #infoDataset { margin:4px 0 14px; color:var(--muted); overflow-wrap:anywhere; }
+  #infoFacts { margin:0; display:grid; grid-template-columns:auto minmax(0,1fr); gap:7px 16px; font-size:14px; }
+  #infoFacts dt { color:var(--muted); }
+  #infoFacts dd { margin:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  #infoAspect { margin:15px 0 0; padding-top:12px; border-top:1px solid var(--line); font-size:14px; }
+  #infoAspectChoice { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:9px; font-size:13px; }
   .anchors { flex-wrap:wrap; }
   .fit-toggle input { flex-shrink:0; }
   #useLayer, #dataCrop { min-height:28px; font-size:12px; }
@@ -266,7 +277,21 @@
   <p id="startupStatus" role="status" aria-live="polite">正在加载示例数据…</p>
   <noscript><p class="hint">请启用 JavaScript 以处理和查看三维数据。</p></noscript>
   <section class="section" hidden id="datasetSection" aria-labelledby="datasetHeading">
-    <h2 id="datasetHeading">采集数据与重建切片</h2>
+    <div class="dataset-heading"><h2 id="datasetHeading">采集数据与重建切片</h2>
+      <button id="showAcquisitionInfo" type="button" aria-haspopup="dialog" aria-controls="acquisitionInfo">采集说明</button>
+    </div>
+    <dialog id="acquisitionInfo" aria-labelledby="infoTitle" closedby="any">
+      <div class="info-heading"><h2 id="infoTitle">采集说明</h2><form method="dialog"><button type="submit" autofocus>关闭</button></form></div>
+      <p id="infoDataset"></p>
+      <dl id="infoFacts"></dl>
+      <p id="infoAspect"></p>
+      <label id="infoAspectChoice" hidden>未标定时的平面比例
+        <select id="planeAspectMode">
+          <option value="equal-fov">假设横纵视野相等</option>
+          <option value="square-pixels">按方形像素显示</option>
+        </select>
+      </label>
+    </dialog>
     <p class="dataset-caption" id="acqMeta"></p>
     <div class="data-grid">
       <figure class="data-card" id="kCard" hidden><figcaption>K 空间幅度</figcaption><canvas id="kData" aria-label="原始 K 空间对数幅度"></canvas>
@@ -413,7 +438,7 @@
   </section>
 </main>
 <script id="acquisitionMetadata" type="application/json">{"ffc817832c5be799d233f64f1d5ef72186969807d16c5cdb41e2dc7875573f72":{"firstBlockSha256":"ffc817832c5be799d233f64f1d5ef72186969807d16c5cdb41e2dc7875573f72","fingerprintScope":"first-complex-block-payload","parameters":{"FovX":90.0,"FovY":90.0,"FovZ":16.0,"SliceThickness":0.533333361,"PhaseEnSteps":192,"FreqEnSteps":256,"PhaseOversamplingNum":10,"SliceOversamplingNum":0,"AcqSlices":30,"Slices":30,"SlabSegments":30,"TR":600.0,"TE":17.93,"Averages":2,"P1":1200.0,"SW":20.0,"FinishTime":"2026-12-02T17:32:10.7264607+08:00","SequenceName":"3DSE4.seq","ScanName":"SE3D","SliceGap":0.0,"ImagePlane":2,"AngleX":0.0,"AngleY":0.0,"AngleZ":0.0,"OffsetX":0.0,"OffsetY":2.0,"OffsetZ":0.0,"SystemParameter":{"SFO1":21.017740021703773,"GyromagneticRatio":42.58}},"source":"SE3D.json","parameterFileSha256":"890d0091b6d5f89980485f06d06f2617d62be801604059a43b74883c2239bb3e"}}</script>
-<script id="config" type="application/json" data-example="true" data-example-src="assets/example-59ad5197609e.bin" data-example-bytes="6512106" data-hard-example-src="assets/example-dc8486c370d1.bin" data-hard-example-bytes="3964146">null</script>
+<script id="config" type="application/json" data-example="true" data-example-src="assets/example-0b8a4efe3f47.bin" data-example-bytes="6512205" data-hard-example-src="assets/example-7fe6211a0ff4.bin" data-hard-example-bytes="3964361">null</script>
 <script id="pixels" type="application/octet-stream"></script>
 <script id="complexPixels" type="application/octet-stream"></script>
 <script id="denoiseWorker" type="text/plain">/* Display-only magnitude denoising, after complex Fourier interpolation.
@@ -976,11 +1001,12 @@
           context.beginPath();context.arc(x,y,5,0,Math.PI*2);context.stroke();
         }
       }
-      const nominal=Math.min(mmW,w/scale)/4,power=10**Math.floor(Math.log10(nominal)),base=nominal/power;
+      const scaleStep=sourceConfig.spatialUnit==='voxel'?dx:1;
+      const nominal=Math.min(mmW,w/scale)/(4*scaleStep),power=10**Math.floor(Math.log10(nominal)),base=nominal/power;
       const bar=(base<2?1:base<5?2:5)*power,x=15,y=h-17;
       context.strokeStyle='#cfdfde';context.fillStyle='#f4f7f5';context.lineWidth=1;context.font='11px sans-serif';
-      context.beginPath();context.moveTo(x,y-3);context.lineTo(x,y);context.lineTo(x+bar*scale,y);context.lineTo(x+bar*scale,y-3);context.stroke();
-      context.fillText(Number(bar.toPrecision(3))+' '+unit,x,y-5);
+      context.beginPath();context.moveTo(x,y-3);context.lineTo(x,y);context.lineTo(x+bar*scaleStep*scale,y);context.lineTo(x+bar*scaleStep*scale,y-3);context.stroke();
+      context.fillText(Number(bar.toPrecision(3))+' '+(sourceConfig.spatialUnit==='voxel'?'X 向体素':unit),x,y-5);
       if(initialFrame){initialFrame=false;resolveReady();}
       options.onPlaneInfo?.(info);
     }
@@ -1197,8 +1223,9 @@ function createFourierSection(canvas, config, result, onSelect) {
   const context = canvas.getContext('2d', {alpha:false});
   const [, nativeRows, nativeCols] = config.shape;
   const [, denseRows, denseCols] = result.shape;
-  const [, dy, dx] = displaySpacing(config);
-  const relativeSpacing = config.spatialUnit === 'voxel' && Boolean(config.referenceDisplaySpacing);
+  const geometry=displayGeometry(config), [,dy,dx]=geometry.spacing;
+  const voxelUnits=config.spatialUnit==='voxel', scaleStep=voxelUnits?dx:1;
+  const scaleUnit=voxelUnits?'X 向体素':'mm';
   const fullBox = [0, nativeRows, 0, nativeCols];
   const factor = result.factor;
   const regionSelector = createSliceRegionSelector(canvas, onSelect);
@@ -1217,7 +1244,7 @@ function createFourierSection(canvas, config, result, onSelect) {
     const x = Math.round((width - pw) / 2), y = Math.round((height - ph) / 2);
     const circle = selectedView.regionCircle;
     hitBox = {x:x / ratio, y:y / ratio, w:pw / ratio, h:ph / ratio, top, bottom, left, right, dx, dy,
-      unit:relativeSpacing ? '' : planeInfo.unit};
+      unit:geometry.mode==='reference' ? '' : scaleUnit};
     regionSelector.update(hitBox, selectedView.regionBox, circle);
     const rasterKey = [planeInfo.denseIndex, top, bottom, left, right, pw, ph].join(',');
     const upper = (planeInfo.peak || 1) * (selectedView.windowFactor || 1);
@@ -1260,13 +1287,13 @@ function createFourierSection(canvas, config, result, onSelect) {
       context.stroke();
     }
     if (circle) maskSliceCircle(context,hitBox,circle,'#10191d');
-    const quarter = extentX / 4, power = 10 ** Math.floor(Math.log10(quarter));
+    const quarter = extentX / (4*scaleStep), power = 10 ** Math.floor(Math.log10(quarter));
     const base = quarter / power, bar = (base < 2 ? 1 : base < 5 ? 2 : 5) * power;
-    const barX = hitBox.x + 8, barY = hitBox.y + hitBox.h - 9, endX = barX + bar * scale;
+    const barX = hitBox.x + 8, barY = hitBox.y + hitBox.h - 9, endX = barX + bar * scaleStep * scale;
     context.strokeStyle = '#cfdfde'; context.fillStyle = '#f4f7f5'; context.font = '11px sans-serif';
     context.lineWidth = 1; context.beginPath(); context.moveTo(barX, barY - 3);
     context.lineTo(barX, barY); context.lineTo(endX, barY); context.lineTo(endX, barY - 3);
-    context.stroke(); context.fillText(Number(bar.toPrecision(3)) + ' ' + planeInfo.unit, barX, barY - 5);
+    context.stroke(); context.fillText(Number(bar.toPrecision(3)) + ' ' + scaleUnit, barX, barY - 5);
     lastPaint = paintKey;
   }
   function clicked(event) {
@@ -1650,14 +1677,28 @@ function decodePage(doc) {
     for(let i=0;i<complexBytes.length;i+=4)complexBytes.subarray(i,i+4).reverse();
   return {config,vox:new Type(bytes.buffer),labels,kbytes,complex:complexBytes?new Float32Array(complexBytes.buffer):null};
 }
-// With unknown FOV keep the z readout in native slice indices. Only a verified
-// reference volume supplies metric ratios for the three-dimensional display.
-function displaySpacing(config) {
+function displayGeometry(config) {
+  const spacing=config.spacing;
+  if(config.spatialUnit!=='voxel')return {spacing,mode:'calibrated'};
   const ref=config.referenceDisplaySpacing;
-  if (config.spatialUnit==='voxel' && ref?.length===3 && ref.every(v=>Number.isFinite(v)&&v>0))
-    return [1,ref[1]/ref[0],ref[2]/ref[0]];
-  return config.spacing;
+  if(ref?.length===3 && ref.every(v=>Number.isFinite(v)&&v>0))
+    return {spacing:[1,ref[1]/ref[0],ref[2]/ref[0]],mode:'reference'};
+  const acquisition=config.acquisition;
+  if(acquisition?.kind!=='fid' || config.planeFovAssumption==='square-pixels')
+    return {spacing,mode:'voxel'};
+  const recipe=acquisition.reconstruction;
+  const acquired=acquisition.acquiredShape || recipe?.inputShape || config.shape;
+  const metadata=acquisition.acquisitionGeometry;
+  const nominal=metadata?.nominalShapeZYX || metadata?.nominal_shape_zyx || acquired;
+  const [,ny,nx]=nominal;
+  const retainedRows=recipe?.phaseRows ?? acquired[1], outputRows=config.shape[1];
+  // With equal nominal in-plane FOVs, native dy/dx = Nx/Ny. A crop keeps
+  // native spacing; explicit row interpolation aligns first and last centres.
+  const rowScale=outputRows>1 && retainedRows>1 ? (retainedRows-1)/(outputRows-1) : 1;
+  if(!(nx>0 && ny>0 && rowScale>0))return {spacing,mode:'voxel'};
+  return {spacing:[spacing[0],nx/ny*rowScale,1],mode:'equal-fov'};
 }
+function displaySpacing(config) { return displayGeometry(config).spacing; }
 // Circle centres use native voxel-edge coordinates. Radius uses displaySpacing units.
 function sliceCircleContains(circle, edgeRow, edgeCol, dx, dy) {
   return !circle || ((edgeCol-circle.col)*dx)**2+((edgeRow-circle.row)*dy)**2 <= circle.radius**2;
@@ -1729,10 +1770,10 @@ const unit=config.spatialUnit==='voxel'?'体素':'mm', isFID=config.acquisition?
 const layerName=isFID?'重建层':'采集层';
 const signalText=v=>v!==0&&Math.abs(v)<.001?v.toExponential(2):fmt(v,3);
 const [depth, height, width] = config.shape;
-const [nominalDz, dy, dx] = displaySpacing(config);
-const referenceGeometry = unit==='体素' && !!config.referenceDisplaySpacing;
-el('sliceGeometry').textContent = referenceGeometry
+const geometry=displayGeometry(config), [nominalDz, dy, dx]=geometry.spacing;
+el('sliceGeometry').textContent = geometry.mode==='reference'
   ? '像素高宽比约 '+(dy/dx).toFixed(2)+' ∶ 1（同一样品参考扫描估计）；层号按原始网格显示。'
+  : geometry.mode==='equal-fov' ? '按相位、读出视野相等估算，像素高宽比为 '+Number((dy/dx).toPrecision(4))+' ∶ 1。'
   : unit==='体素' ? 'FOV 未提供，按方形像素显示。'
   : '像素间距（横 × 纵）'+Number(dx.toPrecision(4))+' × '+Number(dy.toPrecision(4))+' mm。';
 const [volumeLow, initialHigh] = config.window;
@@ -1952,12 +1993,12 @@ function chooseScale(mmLength) {
   return (base < 2 ? 1 : base < 5 ? 2 : 5) * power;
 }
 function drawScale(ctx, x, y, pxPerMM, mmLength) {
-  const scaleUnit = referenceGeometry ? dx : 1;
+  const scaleUnit = unit==='体素' ? dx : 1;
   const value = chooseScale(mmLength/scaleUnit), line = value*scaleUnit*pxPerMM;
   ctx.save(); ctx.strokeStyle = '#cfdfde'; ctx.fillStyle = '#f4f7f5'; ctx.font = '11px sans-serif';
   ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x,y-3); ctx.lineTo(x,y);
   ctx.lineTo(x+line,y); ctx.lineTo(x+line,y-3); ctx.stroke();
-  ctx.fillText(fmt(value,3)+' '+(referenceGeometry?'X 向体素':unit), x, y-5); ctx.restore();
+  ctx.fillText(fmt(value,3)+' '+(unit==='体素'?'X 向体素':unit), x, y-5); ctx.restore();
 }
 function mark(ctx, x, y) {
   ctx.strokeStyle = '#ffc46b'; ctx.lineWidth = 1.8; ctx.beginPath();
@@ -2010,7 +2051,7 @@ function drawPlane() {
   const pw=Math.max(1,Math.round(mmW*scale*ratio)),ph=Math.max(1,Math.round(mmH*scale*ratio));
   const ox=Math.round((raw.width-pw)/2),oy=Math.round((raw.height-ph)/2);
   const dw=pw/ratio,dh=ph/ratio,x=ox/ratio,y=oy/ratio;
-  rawRect={x,y,w:dw,h:dh,top,bottom,left,right,dx,dy,unit:referenceGeometry?'':unit};
+  rawRect={x,y,w:dw,h:dh,top,bottom,left,right,dx,dy,unit:geometry.mode==='reference'?'':unit==='体素'?'X 向体素':unit};
   nativeSelector.update(rawRect,state.box===sampleBox || state.box===fullBox ? null : state.box,state.regionCircle);
   const at = locate(state.z), contrast = 255/(state.upper-windowLow||1);
   const detailed=detailedPlane(at);
@@ -2716,6 +2757,25 @@ function acquisitionGeometry(metadata,shape,sequence,is3d) {
     acquiredFovXYZMm:[shape[2]*spacing[2],shape[1]*spacing[1],shape[0]*spacing[0]],
     sliceThicknessMm:thickness,trMs:optional('TR'),teMs:optional('TE')};
 }
+// Offsets below were verified for these two MiniConsole sequence revisions.
+// Other revisions can still provide a bandwidth through their acquisition JSON.
+async function readSampling(file, sequence, titleLength, parameterStart, parameterLength, nx, sw) {
+  const template={SE3D:'SE3D,1.1,2024-07-16,SE3D-Alter=>SE3D,',HSE3D:'HSE3D,1.0,2023-06-22,HSE3D,'}[sequence];
+  if(template && titleLength<=4096 && parameterLength>=1340){
+    const descriptor=new TextDecoder('utf-16le').decode(await file.slice(32,32+2*titleLength).arrayBuffer()).replace(/\0+$/,'').trim();
+    if(descriptor===template){
+      const offset=parameterStart+1320,data=new DataView(await file.slice(offset,offset+20).arrayBuffer());
+      const points=data.getUint32(0,true),bandwidth=data.getFloat64(4,true),window=data.getFloat64(12,true);
+      if(points===nx && bandwidth>0 && window>0 && Number.isFinite(1000/bandwidth)
+          && Math.abs(bandwidth*window-nx)<=nx*1e-5)
+        return {bandwidthKHz:bandwidth,dwellUs:1000/bandwidth,readoutWindowMs:window,
+          source:'FID 采集头（带宽与读出窗的单位经采样点数交叉核对）'};
+    }
+  }
+  if(Number.isFinite(sw) && sw>0 && Number.isFinite(1000/sw) && Number.isFinite(nx/sw))
+    return {bandwidthKHz:sw,dwellUs:1000/sw,readoutWindowMs:nx/sw,
+      source:'采集 JSON 的 SW；点间隔和读出窗由带宽推算'};
+}
 async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMetadata=null,geometryCatalog=null) {
   const header=new DataView(await file.slice(0,24).arrayBuffer());
   if(header.byteLength<24||header.getUint32(0,true)!==300)throw Error('当前浏览器读取 NIUMAG 300 版 FID。');
@@ -2751,6 +2811,7 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
     acquisitionMetadata={parameters:entry.parameters,source:entry.source||'采集参数 JSON',sourceKind:'catalog'};
   }
   const geometry=acquisitionGeometry(acquisitionMetadata,shape,sequence,is3d);
+  const sampling=await readSampling(file,sequence,titleLength,24+s1,s2,nx,acquisitionMetadata?.parameters?.SW);
   const rawK=is3d?new Float32Array(total*2):null;
   const re=new Float64Array(total),im=new Float64Array(total),kbytes=new Uint8Array(total);
   let maxK=0;
@@ -2802,7 +2863,7 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
     zPositions:Array.from({length:nz},(_,z)=>z*spacing[0]),acquisition:{kind:'fid',name:file.name,firstBlockSha256:fingerprint,fingerprintScope:'first-complex-block-payload',otherBlocksRead:false,
     acquiredShape:[...shape],reconstructedShape:outputShape,fovMm:resolvedFov?[resolvedFov[1],resolvedFov[0]]:undefined,
     fovXYZMm:resolvedFov??undefined,nominalFovXYZMm:geometry?.nominalFovXYZMm,
-    acquisitionGeometry:geometry??undefined,geometrySource:plan.geometrySource,geometrySourceFile:geometry?.source,
+    sampling,acquisitionGeometry:geometry??undefined,geometrySource:plan.geometrySource,geometrySourceFile:geometry?.source,
     spacingConvention:geometry&&plan.geometrySource!=='user'?'nominal-acquisition-grid':undefined,
     sliceThicknessMm:geometry?.sliceThicknessMm,sliceGapMm:geometry?.sliceGapMm,trMs:geometry?.trMs,teMs:geometry?.teMs,
     reconstruction:plan,geometryNote,
@@ -3558,7 +3619,7 @@ async function toggleDenoising(){
           const c=source.config;
           // Structured clone keeps the original voxel buffer attached and untouched.
           worker.postMessage({type:'denoise',strength,vox:source.vox instanceof Float32Array?source.vox:new Float32Array(source.vox),
-            config:{shape:c.shape,spacing:displaySpacing(c),zPositions:c.zPositions,shear:c.shear}});
+            config:{shape:c.shape,spacing:c.spacing,zPositions:c.zPositions,shear:c.shear}});
         }catch(error){done();reject(error);}
       });
       if(activeDataset!==source)return;
@@ -3607,6 +3668,68 @@ function showKspace(){
   grayPlane(el('kData'),kbytes,k*ny*nx,ny,nx,0,255);
   el('kRead').textContent='第 '+(k+1)+' / '+nz+' 平面';
 }
+function updateAcquisitionInfo(){
+  if(!activeDataset)return;
+  const c=activeDataset.config,a=c.acquisition||{},fid=a.kind==='fid';
+  const shape=a.acquiredShape||a.kspace?.shape||c.shape;
+  const xyz=shape=>[...shape].reverse().join(' × ');
+  const g=a.acquisitionGeometry||{},nominal=g.nominalShapeZYX||g.nominal_shape_zyx;
+  const geometry=displayGeometry(c),[dz,dy,dx]=geometry.spacing;
+  const readout=a.sampling,manual=(a.geometrySource||a.reconstruction?.geometrySource)==='user';
+  el('infoDataset').textContent=[a.name||c.title,c.sequence].filter(Boolean).join(' · ');
+  const list=el('infoFacts');
+  list.replaceChildren();
+  function row(label,value){
+    const term=document.createElement('dt'),detail=document.createElement('dd');
+    term.textContent=label;detail.textContent=value;list.append(term,detail);
+  }
+  row(fid?'采样矩阵':'图像矩阵',xyz(shape)+'（x、y、z）');
+  if(nominal && nominal.some((v,i)=>shape[i]!==v))row('标称矩阵',xyz(nominal)+'（采集时含过采样）');
+  row('重建方式',fid?(a.kspace?.axis==='kz'?'原始 K 空间沿三个方向做逆傅里叶变换，取幅度。':'每层 K 空间沿两个方向做逆傅里叶变换，取幅度。'):'按切片位置排列 DICOM 空间域图像。');
+  if(fid){
+    if(readout){
+      row('读出带宽',numerical(readout.bandwidthKHz)+' kHz');
+      row('采样间隔',numerical(readout.dwellUs)+' µs / 复数点');
+      row('每条读出窗',numerical(readout.readoutWindowMs)+' ms');
+      row('采样依据',readout.source);
+    }else row('读出参数','当前文件未提供可核实的带宽与采样时长。');
+  }
+  if(Number.isFinite(a.trMs)||Number.isFinite(a.teMs))row('TR / TE',[a.trMs,a.teMs].map(v=>Number.isFinite(v)?numerical(v)+' ms':'未知').join(' / '));
+  const nominalFov=manual?null:a.nominalFovXYZMm;
+  const fov=nominalFov||(manual?a.fovXYZMm:null)||a.fovMm?.slice().reverse();
+  if(fov?.length)row(manual?'手动视野':nominalFov?'标称视野':'平面视野',fov.map(numerical).join(' × ')+' mm');
+  if(geometry.mode==='calibrated')row('网格间距',[dx,dy,...(shape[0]>1?[dz]:[])].map(v=>Number(v.toPrecision(5))).join(' × ')+' mm');
+  if(Number.isFinite(a.sliceThicknessMm))row('层厚',numerical(a.sliceThicknessMm)+' mm');
+  const ratio=numerical(dy/dx);
+  const allowAssumption=fid&&['voxel','equal-fov'].includes(geometry.mode);
+  el('infoAspectChoice').hidden=!allowAssumption;
+  el('planeAspectMode').value=c.planeFovAssumption==='square-pixels'?'square-pixels':'equal-fov';
+  el('planeAspectMode').disabled=busy;
+  let note;
+  if(geometry.mode==='equal-fov'){
+    note='本次缺少毫米标定。按横纵视野相等估算，显示时每格高宽比为 '+ratio+' ∶ 1；z 轴按层编号。';
+  }else if(geometry.mode==='calibrated'){
+    note='按'+(manual?'手动输入的视野':fid?'采集参数':'DICOM 像素间距')+'显示，每格高宽比为 '+ratio+' ∶ 1。';
+  }else if(geometry.mode==='reference'){
+    note='显示比例来自参考数据，每格高宽比约为 '+ratio+' ∶ 1。当前数据仍使用体素坐标。';
+  }else{
+    note='按方形像素显示，每格高宽比为 1 ∶ 1；z 轴按层编号。';
+  }
+  el('infoAspect').textContent=note;
+}
+el('showAcquisitionInfo').onclick=()=>{
+  if(!activeDataset)return;
+  updateAcquisitionInfo();
+  el('acquisitionInfo').showModal();
+};
+el('planeAspectMode').onchange=async event=>{
+  if(!volumeView||busy)return;
+  const source=activeDataset,view=volumeView.getView();
+  source.config.planeFovAssumption=event.target.value;
+  if(view.regionCircle){view.regionCircle=null;view.regionBox=null;view.cropped=true;}
+  await remountDisplay(view);
+  if(activeDataset===source){showSpatial();updateAcquisitionInfo();}
+};
 async function activateDataset(data, source = '已导入', view = null, signal = null) {
   const {config,vox}=data,[nz,ny,nx]=config.shape;
   if(!data.labels)data.labels=new Uint8Array(vox.length);
@@ -3647,6 +3770,7 @@ async function activateDataset(data, source = '已导入', view = null, signal =
   if(config.spatialUnit==='voxel')meta.push('坐标单位为体素');
   else meta.push('网格间距（z、y、x）'+config.spacing.map(numerical).join(' × ')+' mm');
   el('acqMeta').textContent=meta.join(' · ');
+  updateAcquisitionInfo();
   const kspace=a.kspace,hasK=!!(data.kbytes&&kspace);
   el('kCard').hidden=!hasK;
   el('dataIndex').disabled=el('kIndex').disabled=nz===1;
@@ -3677,6 +3801,7 @@ function announce(message,error=false){
 function setBusy(value){
   busy=value;el('progressUpload').removeAttribute('value');el('progressUpload').hidden=!value;el('sourceFiles').disabled=el('sourceFolder').disabled=value;
   el('exampleSequence').disabled=value;
+  el('planeAspectMode').disabled=value;
   if(activeDataset){updateFitAction();el('denoiseToggle').disabled=value;el('denoiseStrength').disabled=value;el('runClassify').disabled=value;}
   el('runUpload').disabled=value||!selectedFiles.length;el('uploadArea').setAttribute('aria-busy',String(value));
 }
@@ -3764,7 +3889,7 @@ async function classifyCurrentDataset(){
         done();if(data.type==='classified')resolve(data);else reject(Error(data.message||'分类未完成。'));
       };
       worker.onerror=e=>{done();reject(Error(e.message||'分类未完成。'));};
-      const c=source.config;worker.postMessage({type:'classify',vox:source.vox,config:{shape:c.shape,spacing:displaySpacing(c),spatialUnit:c.spatialUnit,zPositions:c.zPositions,shear:c.shear,thickness:c.thickness}});
+      const c=source.config;worker.postMessage({type:'classify',vox:source.vox,config:{shape:c.shape,spacing:c.spacing,spatialUnit:c.spatialUnit,zPositions:c.zPositions,shear:c.shear,thickness:c.thickness}});
     });
     if(activeDataset!==source)return;
     source.labels=result.labels;source.config.seedCandidates=result.candidates;source.classificationDone=true;
