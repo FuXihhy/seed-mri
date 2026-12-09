@@ -174,6 +174,8 @@
   .slice-pane .pane-head { justify-content: flex-start; gap: 10px; }
   .slice-title { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   #markerText { margin: 0; }
+  label[for=denoiseToggle] { min-height: 44px; cursor: pointer; }
+  label[for=denoiseToggle]:has(input:disabled) { opacity: .6; cursor: wait; }
   .viewer-images :is(.stage, .image) { width: 100%; height: auto; aspect-ratio: 1; }
   .viewer-images canvas { position: absolute; inset: 0; }
   @media (min-width: 760px) {
@@ -282,6 +284,8 @@
               <button type="button" id="runFit">生成黄豆拟合</button>
             </div>
             <label class="fit-toggle" id="fitToggle" for="fitOverlay"><input id="fitOverlay" type="checkbox" aria-describedby="fitStatus"><span>显示黄豆拟合外形</span></label>
+            <label class="fit-toggle" for="denoiseToggle" title="轻度三维双边去噪，仅影响显示，关闭恢复原始重建"><input id="denoiseToggle" type="checkbox"><span>去噪</span></label>
+            <span class="hint" id="denoiseStatus" role="status" aria-live="polite"></span>
           </div>
           <p class="hint" id="fitStatus" role="status" aria-live="polite"></p>
           <button id="landmark" hidden></button>
@@ -334,6 +338,95 @@
 <script id="config" type="application/json" data-example="true" data-example-src="assets/example-12b1816e75d1.bin" data-example-bytes="6510894">null</script>
 <script id="pixels" type="application/octet-stream"></script>
 <script id="seedLabels" type="application/octet-stream"></script>
+<script>/* Display-only, pixel-centred scalar resampling. No windowing or raw mutation.
+ * Catmull-Rom is evaluated separably, then each result is bounded by the four
+ * input samples surrounding its position. This prevents cubic overshoot and
+ * keeps an all-zero neighbourhood black. Physical aspect ratio is supplied by
+ * the caller through the output dimensions, in one resampling operation.
+ */
+(() => {
+  'use strict';
+  const axisCache = new Map();
+  const maxPixels = 16777216;
+
+  function axisWeights(sourceCount, targetCount) {
+    const key = sourceCount + ':' + targetCount;
+    if (axisCache.has(key)) return axisCache.get(key);
+    const indices = new Int32Array(targetCount * 4);
+    const weights = new Float64Array(targetCount * 4);
+    const lower = new Int32Array(targetCount), upper = new Int32Array(targetCount);
+    for (let j = 0; j < targetCount; j++) {
+      // Map pixel centres, with the outermost input centres replicated at edges.
+      const coordinate = Math.max(0, Math.min(sourceCount - 1,
+        (j + 0.5) * sourceCount / targetCount - 0.5));
+      const base = Math.floor(coordinate), t = coordinate - base;
+      const t2 = t * t, t3 = t2 * t, p = j * 4;
+      lower[j] = base; upper[j] = Math.min(base + 1, sourceCount - 1);
+      for (let k = 0; k < 4; k++) {
+        indices[p + k] = Math.max(0, Math.min(sourceCount - 1, base + k - 1));
+      }
+      weights[p] = -0.5 * t + t2 - 0.5 * t3;
+      weights[p + 1] = 1 - 2.5 * t2 + 1.5 * t3;
+      weights[p + 2] = 0.5 * t + 2 * t2 - 1.5 * t3;
+      weights[p + 3] = -0.5 * t2 + 0.5 * t3;
+    }
+    const result = { indices, weights, lower, upper };
+    if (axisCache.size >= 8) axisCache.delete(axisCache.keys().next().value);
+    axisCache.set(key, result);
+    return result;
+  }
+
+  function sampleDisplayPlane(values, srcW, srcH, outW, outH) {
+    for (const size of [srcW, srcH, outW, outH]) {
+      if (!Number.isSafeInteger(size) || size < 1) {
+        throw new RangeError('Display plane dimensions must be positive integers.');
+      }
+    }
+    if (srcW * srcH > maxPixels || outW * outH > maxPixels || outW * srcH > maxPixels) {
+      throw new RangeError('Display plane exceeds the 16 megapixel memory limit.');
+    }
+    if (Object.prototype.toString.call(values) !== '[object Float32Array]' || values.length !== srcW * srcH) {
+      throw new TypeError('Display plane must be a Float32Array matching its source dimensions.');
+    }
+    for (let i = 0; i < values.length; i++) {
+      if (!Number.isFinite(values[i])) throw new RangeError('Display plane contains a non-finite value.');
+    }
+    if (srcW === outW && srcH === outH) return new Float32Array(values);
+    const x = axisWeights(srcW, outW), y = axisWeights(srcH, outH);
+    const horizontal = new Float64Array(srcH * outW);
+    const output = new Float32Array(outH * outW);
+    for (let row = 0; row < srcH; row++) {
+      const sourceRow = row * srcW, targetRow = row * outW;
+      for (let col = 0; col < outW; col++) {
+        const p = col * 4;
+        horizontal[targetRow + col] =
+          values[sourceRow + x.indices[p]] * x.weights[p] +
+          values[sourceRow + x.indices[p + 1]] * x.weights[p + 1] +
+          values[sourceRow + x.indices[p + 2]] * x.weights[p + 2] +
+          values[sourceRow + x.indices[p + 3]] * x.weights[p + 3];
+      }
+    }
+    for (let row = 0; row < outH; row++) {
+      const p = row * 4, targetRow = row * outW;
+      const a = y.indices[p] * outW, b = y.indices[p + 1] * outW;
+      const c = y.indices[p + 2] * outW, d = y.indices[p + 3] * outW;
+      const row0 = y.lower[row] * srcW, row1 = y.upper[row] * srcW;
+      for (let col = 0; col < outW; col++) {
+        const interpolated = horizontal[a + col] * y.weights[p] +
+          horizontal[b + col] * y.weights[p + 1] +
+          horizontal[c + col] * y.weights[p + 2] +
+          horizontal[d + col] * y.weights[p + 3];
+        const p00 = values[row0 + x.lower[col]], p01 = values[row0 + x.upper[col]];
+        const p10 = values[row1 + x.lower[col]], p11 = values[row1 + x.upper[col]];
+        output[targetRow + col] = Math.max(Math.min(p00, p01, p10, p11),
+          Math.min(Math.max(p00, p01, p10, p11), interpolated));
+      }
+    }
+    return output;
+  }
+  globalThis.sampleDisplayPlane = sampleDisplayPlane;
+})();
+</script>
 <script>
 'use strict';
 const el = id => document.getElementById(id);
@@ -402,7 +495,8 @@ function reverseVolumeDisplay(config,vox,labels) {
   if(config.landmark)result.landmark={...config.landmark,index:flip(config.landmark.index)};
   return {config:result,vox:reversePlanes(vox),labels:reversePlanes(labels)};
 }
-function mountVolume(config,vox,labels,reverseZ=false) {
+function mountVolume(config,vox,labels,reverseZ=false,sourceVox=vox) {
+const denoising=sourceVox!==vox;
 if(reverseZ)({config,vox,labels}=reverseVolumeDisplay(config,vox,labels));
 el('reverseZ').checked=reverseZ;
 
@@ -465,6 +559,11 @@ function locate(z) {
 function samplePlane(index, at) {
   const lo = vox[at.low * planeSize + index];
   return lo + at.mix * (vox[at.high * planeSize + index] - lo);
+}
+function sampleOriginalPlane(index, at) {
+  const low=(reverseZ?last-at.low:at.low)*planeSize+index;
+  const high=(reverseZ?last-at.high:at.high)*planeSize+index;
+  return sourceVox[low]+at.mix*(sourceVox[high]-sourceVox[low]);
 }
 let windowZ = NaN;
 function currentPlanePeak(at=locate(state.z)) {
@@ -648,40 +747,44 @@ function viewSize(canvas) {
 }
 const raw = el('raw'), three = el('three');
 const rawCtx = raw.getContext('2d',{alpha:false}), ctx = three.getContext('2d',{alpha:false});
-const planeCanvas = document.createElement('canvas'), planeCtx = planeCanvas.getContext('2d');
-let planeImage = null, rawRect = null;
+let rawRect = null, smoothPlaneCache = null;
 function drawPlane() {
   const {w,h,ratio} = viewSize(raw);
   const geom = boxDimensions();
   const {top,bottom,left,right,mmW,mmH} = geom;
   const cols = right-left, rows = bottom-top;
-  if (!planeImage || planeImage.width !== cols || planeImage.height !== rows) {
-    planeCanvas.width=cols; planeCanvas.height=rows;
-    planeImage=planeCtx.createImageData(cols,rows);
-  }
+  const scale=Math.max(0,Math.min((w-16)/mmW,(h-12)/mmH));
+  const pw=Math.max(1,Math.round(mmW*scale*ratio)),ph=Math.max(1,Math.round(mmH*scale*ratio));
+  const ox=Math.round((raw.width-pw)/2),oy=Math.round((raw.height-ph)/2);
+  const dw=pw/ratio,dh=ph/ratio,x=ox/ratio,y=oy/ratio;
+  rawRect={x,y,dw,dh};
   const at = locate(state.z), contrast = 255/(state.upper-windowLow||1);
-  for(let row=top,p=0; row<bottom; row++){
-    for(let col=left; col<right; col++,p+=4){
-      const index = row*width+col;
-      const intensity = (samplePlane(index,at)-windowLow)*contrast;
-      const material = labels[at.nearest*planeSize+index];
-      const opacity = materialOpacity(material);
-      if (state.colored && material !== 0) {
-        const c = colorOffset(material, intensity/255);
-        for (let j=0; j<3; j++) planeImage.data[p+j]=opacity*colorLUT[c+j];
-      } else {
-        const gray = opacity * clamp(intensity,0,255);
-        planeImage.data[p]=planeImage.data[p+1]=planeImage.data[p+2]=gray;
+  const cacheKey=[state.z,top,bottom,left,right,pw,ph].join(',');
+  if(smoothPlaneCache?.key!==cacheKey){
+    const plane=new Float32Array(cols*rows);
+    for(let row=0;row<rows;row++)for(let col=0;col<cols;col++)plane[row*cols+col]=samplePlane((row+top)*width+col+left,at);
+    smoothPlaneCache={key:cacheKey,values:sampleDisplayPlane(plane,cols,rows,pw,ph)};
+  }
+  const pixels=rawCtx.createImageData(pw,ph),smooth=smoothPlaneCache.values;
+  for(let row=0;row<ph;row++){
+    const sourceRow=top+Math.min(rows-1,Math.floor((row+.5)*rows/ph));
+    for(let col=0;col<pw;col++){
+      const sourceCol=left+Math.min(cols-1,Math.floor((col+.5)*cols/pw));
+      const p=4*(row*pw+col),intensity=(smooth[row*pw+col]-windowLow)*contrast;
+      const material=labels[at.nearest*planeSize+sourceRow*width+sourceCol];
+      const opacity=materialOpacity(material);
+      if(state.colored&&material!==0){
+        const c=colorOffset(material,intensity/255);
+        for(let j=0;j<3;j++)pixels.data[p+j]=opacity*colorLUT[c+j];
+      }else{
+        const gray=opacity*clamp(intensity,0,255);
+        pixels.data[p]=pixels.data[p+1]=pixels.data[p+2]=gray;
       }
-      planeImage.data[p+3]=255;
+      pixels.data[p+3]=255;
     }
   }
-  planeCtx.putImageData(planeImage,0,0);
-  const scale=Math.min((w-16)/mmW,(h-12)/mmH);
-  const dw=mmW*scale, dh=mmH*scale, x=(w-dw)/2, y=(h-dh)/2;
-  rawRect={x,y,dw,dh};
   rawCtx.setTransform(ratio,0,0,ratio,0,0);rawCtx.fillStyle='#10191d';rawCtx.fillRect(0,0,w,h);
-  rawCtx.imageSmoothingEnabled=true;rawCtx.imageSmoothingQuality='low';rawCtx.drawImage(planeCanvas,x,y,dw,dh);
+  rawCtx.putImageData(pixels,ox,oy);
   rawCtx.save();rawCtx.beginPath();rawCtx.rect(x,y,dw,dh);rawCtx.clip();
   drawFitContours(rawCtx, ([wx,wy,z]) => [
     x+((width/2-left)*dx+wx-shearX*z)*scale,
@@ -905,10 +1008,11 @@ function update(fast=false, keepNumber=false){
   el('winVal').textContent=(Math.abs(state.upper)<.001?signalText(state.upper):fmt(state.upper,state.windowPeak<2?3:state.windowPeak<20?1:0));
   if(state.marker){
     const {row,col}=state.marker;
-    const signal=samplePlane(row*width+col,at);
+    const signal=sampleOriginalPlane(row*width+col,at);
+    const denoisedText=denoising?' · 去噪显示 '+signalText(samplePlane(row*width+col,at)):'';
     const offset=at.nearest*planeSize+row*width+col, material=labels[offset];
     const id=instances[offset];
-    el('markerText').textContent='标记点'+(exact?(isFID?'重建幅度 ':'采集灰度 '):'插值灰度 ')+signalText(signal)+'（第 '+(row+1)+' 行，第 '+(col+1)+' 列）'+(candidates.counts[1]||candidates.counts[2]?' · '+classNames[material]+(id?' #'+id:''):'')+'。';
+    el('markerText').textContent='标记点'+(exact?(isFID?'原始重建幅度 ':'原始采集灰度 '):'原始插值灰度 ')+signalText(signal)+denoisedText+'（第 '+(row+1)+' 行，第 '+(col+1)+' 列）'+(candidates.counts[1]||candidates.counts[2]?' · '+classNames[material]+(id?' #'+id:''):'')+'。';
   }else el('markerText').textContent='点击横截面，可在两幅图上标记同一位置。';
   syncMaterialControls();
   drawPlane();scheduleVolume(fast);
@@ -1073,7 +1177,7 @@ update();
 return {
   ready,
   getView(){return {reverseZ,materials:{visible:[...visible],inverted:[...inverted],colors:[...classColors],opacity:[...classOpacity],colored:state.colored,fit:el('fitOverlay').checked,filter:el('filterMode').value},z:state.z,yaw:state.yaw,elevation:state.elevation,zoom:state.zoom,
-    upper:state.upper,windowFactor:state.windowFactor,windowPeak:state.windowPeak,cut:state.cut,cropped:state.box===sampleBox,globalOpacity:state.globalOpacity};},
+    upper:state.upper,windowFactor:state.windowFactor,windowPeak:state.windowPeak,cut:state.cut,cropped:state.box===sampleBox,globalOpacity:state.globalOpacity,marker:state.marker?{...state.marker}:null};},
   restoreView(saved){
     const {cropped,reverseZ:direction,materials,upper,windowFactor,windowPeak,...camera}=saved;
     if(materials){
@@ -1684,8 +1788,102 @@ function fitBrowserSoybeans(config, vox) {
   return labels;
 }
 
+// Optional display denoising. It is never part of the reconstruction path and
+// always writes a new array, leaving measured data and image geometry intact.
+function denoiseBilateral3D(vox,config) {
+  const shape=config?.shape;
+  if(!Array.isArray(shape)||shape.length!==3||shape.some(n=>!Number.isInteger(n)||n<1))
+    throw Error('去噪需要完整的三维矩阵尺寸。');
+  const [nz,ny,nx]=shape,plane=ny*nx,total=nz*plane;
+  if(!(vox instanceof Float32Array)||vox.length!==total||total>16000000)
+    throw Error('去噪体素必须是与矩阵尺寸一致的 Float32 数据。');
+  const spacing=config.spacing??[1,1,1];
+  if(!Array.isArray(spacing)||spacing.length!==3||spacing.some(n=>!Number.isFinite(n)||n<=0))
+    throw Error('去噪需要有效的三个方向体素间距。');
+  const [dz,dy,dx]=spacing,zPositions=config.zPositions??Array.from({length:nz},(_,z)=>z*dz);
+  if(!Array.isArray(zPositions)||zPositions.length!==nz||zPositions.some(n=>!Number.isFinite(n)))
+    throw Error('去噪需要与层数一致的有效层位置。');
+  const shear=config.shear??[0,0];
+  if(!Array.isArray(shear)||shear.length!==2||shear.some(n=>!Number.isFinite(n)))
+    throw Error('去噪的层间倾斜参数无效。');
+  const steps=zPositions.slice(1).map((z,i)=>z-zPositions[i]);
+  if(steps.length&&(!steps.every(n=>n>0)&&!steps.every(n=>n<0)))
+    throw Error('去噪需要按空间位置排序且不重复的切片。');
+  const median=values=>{
+    values.sort((a,b)=>a-b);
+    const m=Math.floor(values.length/2);
+    return values.length%2?values[m]:(values[m-1]+values[m])/2;
+  };
+  const sigmaSpatial=Math.min(dx,dy,steps.length?median(steps.map(Math.abs)):dz);
+  const radius=1,strength=.65,rangeFactor=2;
+  const estimateStrategy='MAD of pooled, median-centered nearest-neighbor differences in x/y/z, divided by 0.6744897501960817*sqrt(2); one estimate for the complete volume';
+  status('正在估计整卷图像的噪声水平…',0,nz);
+  let minimum=Infinity,maximum=-Infinity;
+  for(let i=0;i<total;i++){
+    const v=vox[i];
+    if(!Number.isFinite(v))throw Error('去噪体数据含非有限数值。');
+    minimum=Math.min(minimum,v);maximum=Math.max(maximum,v);
+  }
+  const differences=[],sampleStride=Math.max(1,Math.ceil(total/60000));
+  if(maximum>minimum)for(let i=0;i<total;i+=sampleStride){
+    const x=i%nx,y=Math.floor(i/nx)%ny,z=Math.floor(i/plane),value=vox[i];
+    if(x+1<nx)differences.push(vox[i+1]-value);
+    if(y+1<ny)differences.push(vox[i+nx]-value);
+    if(z+1<nz)differences.push(vox[i+plane]-value);
+  }
+  let noiseSigma=0;
+  if(differences.length){
+    const center=median(differences);
+    for(let i=0;i<differences.length;i++)differences[i]=Math.abs(differences[i]-center);
+    noiseSigma=median(differences)/(0.6744897501960817*Math.SQRT2);
+  }
+  const sigmaRange=rangeFactor*noiseSigma;
+  const metadata={method:'3d-bilateral',noiseSigma,sigmaRange,sigmaSpatial,radius,strength,
+    noiseEstimateStrategy:estimateStrategy,noiseSampleCount:differences.length,noiseSampleStride:sampleStride};
+  if(!(noiseSigma>0)){
+    status('未检测到需要平滑的局部噪声，保留原图。',nz,nz);
+    return {...metadata,vox:vox.slice(),applied:false};
+  }
+  const output=new Float32Array(total),weighted=new Float64Array(plane),weights=new Float64Array(plane);
+  const spaceDenominator=2*sigmaSpatial*sigmaSpatial,rangeDenominator=2*sigmaRange*sigmaRange;
+  for(let z=0;z<nz;z++){
+    const origin=z*plane;
+    weighted.set(vox.subarray(origin,origin+plane));weights.fill(1);
+    for(let kz=Math.max(0,z-1);kz<=Math.min(nz-1,z+1);kz++){
+      const deltaZ=zPositions[kz]-zPositions[z],shiftX=shear[0]*deltaZ,shiftY=shear[1]*deltaZ;
+      for(let iy=-1;iy<=1;iy++)for(let ix=-1;ix<=1;ix++){
+        if(kz===z&&iy===0&&ix===0)continue;
+        // The viewer uses right/up/normal coordinates; rows run downwards.
+        const distanceSquared=(ix*dx+shiftX)**2+(-iy*dy+shiftY)**2+deltaZ*deltaZ;
+        const spaceWeight=Math.exp(-distanceSquared/spaceDenominator);
+        if(spaceWeight<1e-12)continue;
+        const yStart=Math.max(0,-iy),yEnd=Math.min(ny,ny-iy),xStart=Math.max(0,-ix),xEnd=Math.min(nx,nx-ix);
+        for(let y=yStart;y<yEnd;y++){
+          let local=y*nx+xStart,neighbor=kz*plane+(y+iy)*nx+xStart+ix;
+          for(let x=xStart;x<xEnd;x++,local++,neighbor++){
+            const value=vox[neighbor],difference=value-vox[origin+local];
+            const weight=spaceWeight*Math.exp(-(difference*difference)/rangeDenominator);
+            weighted[local]+=weight*value;weights[local]+=weight;
+          }
+        }
+      }
+    }
+    for(let i=0;i<plane;i++){
+      const original=vox[origin+i];
+      output[origin+i]=original+strength*(weighted[i]/weights[i]-original);
+    }
+    status('正在进行轻度三维保边去噪…',z+1,nz);
+  }
+  return {...metadata,vox:output,applied:true};
+}
+
 self.onmessage=async({data})=>{
   try {
+    if (data.type === 'denoise') {
+      const result=denoiseBilateral3D(data.vox,data.config);
+      self.postMessage({type:'denoised',...result},[result.vox.buffer]);
+      return;
+    }
     if (data.type === 'fit') {
       const {config,vox} = data;
       const labels = fitBrowserSoybeans(config,vox);
@@ -1763,26 +1961,99 @@ const geometryCatalog=JSON.parse(el('acquisitionMetadata')?.textContent||'{}');
 const numerical=value=>Number.isFinite(value)?Number(value.toPrecision(4)).toString():'';
 function grayPlane(canvas,values,start,rows,cols,low,upper,pixelAspect=1,box=null) {
   const [y0,y1,x0,x1]=box||[0,rows,0,cols],h=y1-y0,w=x1-x0;
-  canvas.width=w;canvas.height=h;
-  const ctx=canvas.getContext('2d'),img=ctx.createImageData(w,h),scale=255/(upper-low||1);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-    const intensity=Math.max(0,Math.min(255,Math.round((values[start+(y+y0)*cols+x+x0]-low)*scale))),j=4*(y*w+x);
-    img.data[j]=img.data[j+1]=img.data[j+2]=intensity;img.data[j+3]=255;
+  const ratio=Math.min(devicePixelRatio||1,2);
+  const cw=Math.max(1,Math.round(canvas.clientWidth*ratio)),ch=Math.max(1,Math.round(canvas.clientHeight*ratio));
+  if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;
+  const scale=Math.min(cw/w,ch/(h*pixelAspect));
+  const dw=Math.max(1,Math.round(w*scale)),dh=Math.max(1,Math.round(h*pixelAspect*scale));
+  const plane=new Float32Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)plane[y*w+x]=values[start+(y+y0)*cols+x+x0];
+  // Resample scalar signal straight to device pixels, before quantization/windowing.
+  const smooth=sampleDisplayPlane(plane,w,h,dw,dh);
+  const ctx=canvas.getContext('2d'),img=ctx.createImageData(dw,dh),contrast=255/(upper-low||1);
+  for(let i=0;i<smooth.length;i++){
+    const gray=Math.max(0,Math.min(255,Math.round((smooth[i]-low)*contrast))),j=4*i;
+    img.data[j]=img.data[j+1]=img.data[j+2]=gray;img.data[j+3]=255;
   }
-  ctx.putImageData(img,0,0);
-  // object-fit preserves intrinsic proportions, so include rectangular pixels before display.
-  if(Math.abs(pixelAspect-1)>.005){
-    const targetHeight=Math.max(1,Math.min(4096,Math.round(h*pixelAspect)));
-    const scratch=document.createElement('canvas');scratch.width=w;scratch.height=h;
-    scratch.getContext('2d').putImageData(img,0,0);
-    canvas.height=targetHeight;const drawn=canvas.getContext('2d');drawn.imageSmoothingEnabled=true;drawn.imageSmoothingQuality='low';
-    drawn.drawImage(scratch,0,0,w,targetHeight);
-  }
+  ctx.fillStyle='#101819';ctx.fillRect(0,0,cw,ch);
+  ctx.putImageData(img,Math.round((cw-dw)/2),Math.round((ch-dh)/2));
+}
+function displayValues(data=activeDataset){return data.denoiseEnabled&&data.denoisedVox?data.denoisedVox:data.vox;}
+function slicePeaks(values,shape){
+  const [nz,ny,nx]=shape,plane=ny*nx,peaks=new Float64Array(nz);
+  for(let k=0;k<nz;k++)for(let i=k*plane;i<(k+1)*plane;i++)peaks[k]=Math.max(peaks[k],values[i]);
+  return peaks;
+}
+function bindVolumeActions(){
+  el('runFit').onclick=fitCurrentDataset;
+  el('reverseZ').onchange=reverseZDirection;
+  el('denoiseToggle').checked=!!activeDataset?.denoiseEnabled;
+  el('denoiseToggle').disabled=busy;
+  el('denoiseToggle').onchange=toggleDenoising;
+  updateFitAction();
+}
+async function remountDisplay(view){
+  volumeView.dispose();el('volumeTools').innerHTML=originalVolumeControls;
+  const {config,vox,labels}=activeDataset;
+  volumeView=mountVolume(config,displayValues(),labels,view.reverseZ,vox);
+  volumeView.restoreView(view);bindVolumeActions();
+  await volumeView.ready;
+}
+async function toggleDenoising(){
+  if(!activeDataset||busy){if(activeDataset)el('denoiseToggle').checked=!!activeDataset.denoiseEnabled;return;}
+  const source=activeDataset,wanted=el('denoiseToggle').checked;
+  const previous=!!source.denoiseEnabled;let savedView=null;
+  setBusy(true);
+  try{
+    if(wanted&&!source.denoisedVox){
+      el('denoiseStatus').textContent='正在去噪…';
+      const result=await new Promise((resolve,reject)=>{
+        const url=URL.createObjectURL(new Blob([el('uploadWorker').textContent],{type:'text/javascript'}));
+        let worker;
+        const done=()=>{worker?.terminate();URL.revokeObjectURL(url);};
+        try{
+          worker=new Worker(url);
+          worker.onmessage=({data})=>{
+            if(data.type==='progress'){
+              if(activeDataset===source)el('denoiseStatus').textContent=data.message;
+              return;
+            }
+            done();
+            if(data.type==='denoised')resolve(data);
+            else reject(Error(data.message||'去噪未完成。'));
+          };
+          worker.onerror=e=>{done();reject(Error(e.message||'去噪未完成。'));};
+          const c=source.config;
+          // Structured clone keeps the original voxel buffer attached and untouched.
+          worker.postMessage({type:'denoise',vox:source.vox instanceof Float32Array?source.vox:new Float32Array(source.vox),
+            config:{shape:c.shape,spacing:displaySpacing(c),zPositions:c.zPositions,shear:c.shear}});
+        }catch(error){done();reject(error);}
+      });
+      if(activeDataset!==source)return;
+      if(result.vox.length!==source.vox.length)throw Error('去噪结果矩阵不符。');
+      source.denoisedVox=result.vox;
+      source.denoisedSlicePeaks=slicePeaks(result.vox,source.config.shape);
+      const {vox,...metadata}=result;source.denoiseMetadata=metadata;
+    }
+    if(activeDataset!==source)return;
+    savedView=volumeView.getView();
+    source.denoiseEnabled=wanted;
+    await remountDisplay(savedView);showSpatial();
+  }catch(error){
+    if(activeDataset===source&&source.denoiseEnabled!==previous){
+      source.denoiseEnabled=previous;
+      if(savedView)await remountDisplay(savedView);
+      showSpatial();
+    }
+    el('denoiseToggle').checked=!!source.denoiseEnabled;
+    el('denoiseStatus').textContent=error.message||'去噪失败，原始数据未修改。';
+  }finally{setBusy(false);}
 }
 function showSpatial(){
-  const {config,vox}=activeDataset,[nz,ny,nx]=config.shape,k=el('dataIndex').valueAsNumber;
+  const {config}=activeDataset,vox=displayValues(),[nz,ny,nx]=config.shape,k=el('dataIndex').valueAsNumber;
   const [,dy,dx]=displaySpacing(config);
-  const upper=(activeDataset.slicePeaks[k]||1)*displayGain;
+  const peaks=activeDataset.denoiseEnabled?activeDataset.denoisedSlicePeaks:activeDataset.slicePeaks;
+  const upper=(peaks[k]||1)*displayGain;
   grayPlane(el('spatialData'),vox,k*ny*nx,ny,nx,0,upper,dy/dx,spatialCropped?config.viewBox:null);
   el('dataCrop').setAttribute('aria-pressed',String(spatialCropped));el('dataCrop').textContent=spatialCropped?'返回全视野':'放大样品区';
   el('dataRead').textContent='第 '+(k+1)+' / '+nz+' 层';
@@ -1800,18 +2071,12 @@ async function activateDataset(data, source = '已导入', view = null) {
   el('volumeTools').hidden=false;
   const {config,vox}=data,[nz,ny,nx]=config.shape;
   if(!data.labels)data.labels=new Uint8Array(vox.length);
-  if(!data.slicePeaks){
-    data.slicePeaks=new Float64Array(nz);
-    const plane=ny*nx;
-    for(let k=0;k<nz;k++)for(let i=k*plane;i<(k+1)*plane;i++)data.slicePeaks[k]=Math.max(data.slicePeaks[k],vox[i]);
-  }
+  if(!data.slicePeaks)data.slicePeaks=slicePeaks(vox,config.shape);
   if(volumeView){volumeView.dispose();el('volumeTools').innerHTML=originalVolumeControls;}
-  spatialCropped=false;el('dataCrop').hidden=!config.viewBox?.some((n,i)=>n!==[0,ny,0,nx][i]);
-  activeDataset=data;displayGain=view?.windowFactor||1;volumeView=mountVolume(config,vox,data.labels,view?.reverseZ || false);
+  spatialCropped=!!config.viewBox?.some((n,i)=>n!==[0,ny,0,nx][i]);el('dataCrop').hidden=!spatialCropped;
+  activeDataset=data;displayGain=view?.windowFactor||1;volumeView=mountVolume(config,displayValues(data),data.labels,view?.reverseZ || false,vox);
   if (view) volumeView.restoreView(view);
-  el('runFit').onclick=fitCurrentDataset;
-  el('reverseZ').onchange=reverseZDirection;
-  updateFitAction();
+  bindVolumeActions();
   const a=config.acquisition||{}, meta=[];
   el('datasetSource').textContent=source;
   el('dataset').textContent=a.name||config.title||'当前数据集';
@@ -1843,22 +2108,14 @@ async function activateDataset(data, source = '已导入', view = null) {
 async function reverseZDirection() {
   if(!activeDataset)return;
   const view={...volumeView.getView(),reverseZ:el('reverseZ').checked};
-  volumeView.dispose();
-  el('volumeTools').innerHTML=originalVolumeControls;
-  const {config,vox,labels}=activeDataset;
-  volumeView=mountVolume(config,vox,labels,view.reverseZ);
-  volumeView.restoreView(view);
-  el('reverseZ').onchange=reverseZDirection;
-  el('runFit').onclick=fitCurrentDataset;
-  updateFitAction();
-  await volumeView.ready;
+  await remountDisplay(view);
 }
 function announce(message,error=false){
   el('uploadMessage').textContent=message;el('uploadMessage').dataset.state=error?'error':'';
 }
 function setBusy(value){
   busy=value;el('progressUpload').removeAttribute('value');el('progressUpload').hidden=!value;el('sourceFiles').disabled=el('sourceFolder').disabled=value;
-  if(activeDataset)updateFitAction();
+  if(activeDataset){updateFitAction();el('denoiseToggle').disabled=value;}
   el('runUpload').disabled=value||!selectedFiles.length;el('uploadArea').setAttribute('aria-busy',String(value));
 }
 function selectUpload(input){
@@ -2065,6 +2322,8 @@ window.addEventListener('mri-window-change',event=>{
   const {factor}=event.detail||{};
   if(Number.isFinite(factor)&&factor>0){displayGain=factor;showSpatial();}
 });
+const dataResizeObserver=new ResizeObserver(()=>{if(activeDataset){showSpatial();showKspace();}});
+dataResizeObserver.observe(el('spatialData'));
 initializePage();
 </script>
 </body>
