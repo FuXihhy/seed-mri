@@ -141,6 +141,8 @@
   .scan-summary:has(#dataset:empty) { display: none; }
   #uploadArea h2, #datasetHeading { font-size: 20px; }
   #uploadMessage:empty { margin: 0; }
+  #examplePicker { display:flex; align-items:center; gap:8px; margin-top:8px; font-size:14px; }
+  #examplePicker select { max-width:100%; }
   @media (min-width: 1000px) {
     #uploadArea { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; }
     #uploadHeading, #uploadFormats { grid-column: 1; }
@@ -187,6 +189,8 @@
   .viewer-images > .pane { display: grid; grid-row: span 3; grid-template-rows: auto auto 1fr; grid-template-rows: subgrid; }
   .viewer-settings { inline-size: min(100%, 1200px); margin-inline: auto; }
   .viewer-images.native-only { grid-template-columns: repeat(2, minmax(0, 1fr)); max-inline-size: 840px; }
+  #volumeTools.single-plane .viewer-images, #volumeTools.single-plane .viewer-settings { grid-template-columns:minmax(0,1fr); max-inline-size:450px; margin-inline:auto; }
+  #volumeTools.single-plane :is(.volume-pane,.z-controls,.mode-fit-primary,#fitToggle,#seedControls,.global-opacity) { display:none; }
   @media (max-width: 700px) {
     .viewer-images, .viewer-images.native-only { grid-template-columns: minmax(0, 1fr); max-inline-size: 450px; row-gap: 16px; }
     .viewer-images > .pane { display: block; grid-row: auto; }
@@ -236,12 +240,19 @@
   </header>
   <section id="uploadArea" aria-labelledby="uploadHeading">
     <h2 id="uploadHeading">导入实验数据</h2>
-    <p class="hint" id="uploadFormats">选择 FID，可同时选择仪器保存的采集参数 JSON；或选择同一序列的 DICOM 切片。文件在当前浏览器处理。</p>
+    <p class="hint" id="uploadFormats">支持 SE3D、SE、HSE、HSE3D 的 FID，可同时选择采集参数 JSON，或导入 DICOM 切片。</p>
     <div class="upload-actions">
       <label class="file-action">选择文件<input type="file" id="sourceFiles" disabled multiple aria-label="选择 FID 或 DICOM 文件"></label>
       <label class="file-action">选择数据集文件夹<input type="file" id="sourceFolder" disabled webkitdirectory multiple aria-label="选择数据集文件夹"></label>
       <button type="button" id="runUpload" disabled>开始处理</button><span class="meta" id="fileSelection">未选择文件</span>
     </div>
+    <label id="examplePicker" hidden>内置示例
+      <select id="exampleSequence" aria-label="选择内置示例">
+        <option value="" hidden>选择示例</option>
+        <option value="SE3D" selected>SE3D · 1.fid</option>
+        <option value="HSE3D">HSE3D · HSE3D.fid</option>
+      </select>
+    </label>
     <details><summary>FID 视野设置（可选）</summary>
       <div class="file-options"><span>覆盖完整采集网格的视野（mm，选填以覆盖文件参数）</span>
         <label>X 读出 <input type="number" step="any" min="0" placeholder="选填" id="fovX"></label>
@@ -290,7 +301,7 @@
             <div class="fourier-placeholder" id="fourierPlaceholder">
               <button id="runFourierVolume" type="button">生成三维傅里叶图像</button>
               <progress id="fourierProgress" hidden max="100" value="0" aria-label="三维傅里叶重建进度"></progress>
-              <p id="fourierStatus" role="status">从完整 SE3D K 空间生成三维像和横截面。</p>
+              <p id="fourierStatus" role="status">从原始三维 K 空间生成三维像和横截面。</p>
             </div>
             <div class="fourier-label" id="fourierPlaneInfo" hidden></div>
           </div>
@@ -395,14 +406,14 @@
   <section class="section" aria-labelledby="downloadsHeading">
     <h2 id="downloadsHeading">下载数据与工具</h2>
     <nav class="anchors" aria-label="下载文件">
-      <a href="seed-mri-data.zip" download>实验数据 ZIP</a>
+      <a href="seed-mri-data.zip" download>SE3D · 1.fid 数据包</a>
       <a href="seed-mri-tools.zip" download>本地处理程序 ZIP</a>
     </nav>
     <p class="hint">解压实验数据包，在「导入实验数据」中选择 1.fid 并点击「开始处理」，即可重新生成切片和三维图像。</p>
   </section>
 </main>
 <script id="acquisitionMetadata" type="application/json">{"ffc817832c5be799d233f64f1d5ef72186969807d16c5cdb41e2dc7875573f72":{"firstBlockSha256":"ffc817832c5be799d233f64f1d5ef72186969807d16c5cdb41e2dc7875573f72","fingerprintScope":"first-complex-block-payload","parameters":{"FovX":90.0,"FovY":90.0,"FovZ":16.0,"SliceThickness":0.533333361,"PhaseEnSteps":192,"FreqEnSteps":256,"PhaseOversamplingNum":10,"SliceOversamplingNum":0,"AcqSlices":30,"Slices":30,"SlabSegments":30,"TR":600.0,"TE":17.93,"Averages":2,"P1":1200.0,"SW":20.0,"FinishTime":"2026-12-02T17:32:10.7264607+08:00","SequenceName":"3DSE4.seq","ScanName":"SE3D","SliceGap":0.0,"ImagePlane":2,"AngleX":0.0,"AngleY":0.0,"AngleZ":0.0,"OffsetX":0.0,"OffsetY":2.0,"OffsetZ":0.0,"SystemParameter":{"SFO1":21.017740021703773,"GyromagneticRatio":42.58}},"source":"SE3D.json","parameterFileSha256":"890d0091b6d5f89980485f06d06f2617d62be801604059a43b74883c2239bb3e"}}</script>
-<script id="config" type="application/json" data-example="true" data-example-src="assets/example-59ad5197609e.bin" data-example-bytes="6512106">null</script>
+<script id="config" type="application/json" data-example="true" data-example-src="assets/example-59ad5197609e.bin" data-example-bytes="6512106" data-hard-example-src="assets/example-dc8486c370d1.bin" data-hard-example-bytes="3964146">null</script>
 <script id="pixels" type="application/octet-stream"></script>
 <script id="complexPixels" type="application/octet-stream"></script>
 <script id="denoiseWorker" type="text/plain">/* Display-only magnitude denoising, after complex Fourier interpolation.
@@ -1417,9 +1428,9 @@ function createFourierComparison(data, getView, changeView) {
     }
   }
   button.onclick=run;
-  if(!source||data.config.sequence?.toUpperCase()!=='SE3D'){
-    button.hidden=true;status.textContent='此对照需要含原始三维 K 空间的 SE3D FID。';
-    sliceEmpty.textContent='当前数据集没有 SE3D 原始 K 空间。';
+  if(!source){
+    button.hidden=true;status.textContent='此对照需要含三维 K 空间的 SE3D 或 HSE3D FID。';
+    sliceEmpty.textContent='当前数据集没有原始三维 K 空间。';
   }else if(data.fourierVolumeResult){
     showResult(data.fourierVolumeResult).catch(error=>{if(!disposed)status.textContent=error.message;});
   }
@@ -1703,7 +1714,10 @@ function reverseVolumeDisplay(config,vox,labels) {
   return {config:result,vox:reversePlanes(vox),labels:reversePlanes(labels)};
 }
 function mountVolume(config,vox,labels,reverseZ=false,sourceVox=vox,sliceDisplay=null,onViewChange=null) {
-const hasFourierSource = Boolean(config.fourierSource && config.sequence?.toUpperCase() === 'SE3D');
+const hasFourierSource = Boolean(config.fourierSource);
+const singlePlane = config.shape[0]===1;
+el('volumeTools').classList.toggle('single-plane',singlePlane);
+el('reconstructionHeading').textContent=singlePlane?'二维截面':'三维重建';
 el('nativeSlicePane').hidden = hasFourierSource;
 el('fourierPane').hidden = el('fourierSlicePane').hidden = !hasFourierSource;
 el('volumeTools').querySelector('.viewer-images').classList.toggle('native-only', !hasFourierSource);
@@ -1732,7 +1746,8 @@ const centers = config.zPositions.map(z => z - config.zPositions[0]);
 const last = depth - 1;
 const sourceLayer = k => (reverseZ ? last-k : k)+1;
 const endZ = centers[last];
-const tolerance = Math.max(1e-9, Math.min(...centers.slice(1).map((z,i) => z-centers[i]))*1e-7);
+const minGap = singlePlane ? nominalDz : Math.min(...centers.slice(1).map((z,i) => z-centers[i]));
+const tolerance = Math.max(1e-9, minGap*1e-7);
 const fmtZ = z => z.toLocaleString('en-US',{minimumFractionDigits:2, maximumFractionDigits:5,useGrouping:false});
 
 const candidates = config.seedCandidates;
@@ -2078,6 +2093,7 @@ function makePalette(step){
   }
 }
 function drawVolume(fast){
+  if(singlePlane)return;
   const {w,h,ratio}=viewSize(three);
   if (!w || !h) return;
   const geo=boxDimensions();
@@ -2228,7 +2244,6 @@ function scheduleVolume(fast=false){
 }
 const slider=el('slice'),number=el('zNumber');
 slider.min=number.min=0;slider.max=number.max=endZ;
-const minGap=Math.min(...centers.slice(1).map((z,i)=>z-centers[i]));
 const fineStep=10**Math.floor(Math.log10(minGap/30));
 const win=el('win');
 win.step='any';
@@ -2644,10 +2659,19 @@ function resampleFIDMagnitude(magnitude,shape,plan) {
   }
   return result;
 }
-function acquisitionGeometry(metadata,shape) {
+function spinEchoFamily(sequence) {
+  if(sequence==='SE2D')return 'SE';
+  if(sequence==='HSE2D')return 'HSE';
+  return sequence;
+}
+function acquisitionGeometry(metadata,shape,sequence,is3d) {
   if(!metadata)return null;
   const p=metadata.parameters;
   if(!p||typeof p!=='object'||Array.isArray(p))throw Error('采集参数 JSON 必须是参数对象。');
+  if(p.ScanName!=null){
+    const name=String(p.ScanName).trim().toUpperCase();
+    if(spinEchoFamily(name)!==spinEchoFamily(sequence))throw Error('采集 JSON 的序列名称与 '+sequence+' FID 不一致。');
+  }
   const positive=(key,value=p[key])=>{
     if(typeof value!=='number'||!Number.isFinite(value)||value<=0)throw Error('采集参数 '+key+' 必须是正数。');
     return value;
@@ -2663,20 +2687,34 @@ function acquisitionGeometry(metadata,shape) {
     return n;
   };
   const nx=integer('FreqEnSteps'),ny=integer('PhaseEnSteps');
-  const nz=integer('SlabSegments/Slices',p.SlabSegments??p.Slices??p.AcqSlices);
+  const nz=is3d?integer('SlabSegments/Slices',p.SlabSegments??p.Slices??p.AcqSlices):integer('Slices/AcqSlices',p.Slices??p.AcqSlices);
   const phaseOversampling=oversampling('PhaseOversamplingNum'),sliceOversampling=oversampling('SliceOversamplingNum');
-  const expected=[Math.floor(nz*(1+sliceOversampling/100)),Math.floor(ny*(1+phaseOversampling/100)),nx];
+  if(!is3d && sliceOversampling!==0)throw Error('二维采集缺少可核实的分区过采样布局。');
+  const expected=[Math.floor(nz*(100+sliceOversampling)/100),Math.floor(ny*(100+phaseOversampling)/100),nx];
   if(!expected.every((n,i)=>n===shape[i])||(p.AcqSlices!==undefined&&integer('AcqSlices')!==shape[0]))
     throw Error('采集参数与 FID 矩阵不匹配：参数预期 '+expected.join(' × ')+'，FID 为 '+shape.join(' × ')+'（层、相位、读出）。');
-  const nominalFov=[positive('FovX'),positive('FovY'),positive('FovZ')];
-  const spacing=[nominalFov[2]/nz,nominalFov[1]/ny,nominalFov[0]/nx];
+  const fovX=positive('FovX'),fovY=positive('FovY');
   const optional=key=>p[key]===undefined?undefined:positive(key);
+  let dz,thickness=optional('SliceThickness'),gap,fovZ;
+  if(is3d){
+    fovZ=positive('FovZ');dz=fovZ/nz;
+    if(thickness!==undefined && Math.abs(thickness-dz)>Math.max(1e-6,1e-5*dz))
+      throw Error('三维采集的层厚与 FovZ / 名义分区数不一致，不能可靠标定。');
+  }else{
+    thickness=positive('SliceThickness');
+    gap=p.SliceGap??(nz===1?0:undefined);
+    if(typeof gap!=='number'||!Number.isFinite(gap))throw Error('请提供层间隙 SliceGap，以确定相邻二维切片的中心距。');
+    dz=nz===1?thickness:thickness+gap;
+    if(dz<=0)throw Error('二维采集的层中心间距必须为正数。');
+  }
+  const spacing=[dz,fovY/ny,fovX/nx];
   return {source:metadata.source||'采集参数 JSON',sourceKind:metadata.sourceKind||'parameters',
     spacingConvention:'nominal-acquisition-grid',rounding:'floor',
-    nominalFovXYZMm:nominalFov,nominalShapeZYX:[nz,ny,nx],acquiredShapeZYX:[...shape],
+    ...(is3d?{nominalFovXYZMm:[fovX,fovY,fovZ]}:{nominalFovXYMm:[fovX,fovY],sliceGapMm:gap,throughPlaneCoverageMm:(nz-1)*dz+thickness}),
+    nominalShapeZYX:[nz,ny,nx],acquiredShapeZYX:[...shape],
     oversamplingPercentYZ:[phaseOversampling,sliceOversampling],spacingZYX:spacing,
     acquiredFovXYZMm:[shape[2]*spacing[2],shape[1]*spacing[1],shape[0]*spacing[0]],
-    sliceThicknessMm:optional('SliceThickness'),trMs:optional('TR'),teMs:optional('TE')};
+    sliceThicknessMm:thickness,trMs:optional('TR'),teMs:optional('TE')};
 }
 async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMetadata=null,geometryCatalog=null) {
   const header=new DataView(await file.slice(0,24).arrayBuffer());
@@ -2689,14 +2727,16 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
   if(sequenceOffset+4>24+s1)throw Error('FID 序列说明缺失。');
   const seqBytes=2*new DataView(await file.slice(sequenceOffset,sequenceOffset+4).arrayBuffer()).getUint32(0,true);
   if(seqBytes<2||sequenceOffset+4+seqBytes>24+s1||seqBytes>8192)throw Error('FID 序列名称缺失。');
-  const sequence=new TextDecoder('utf-16le').decode(await file.slice(sequenceOffset+4,sequenceOffset+4+seqBytes).arrayBuffer()).replace(/\0/g,'').trim();
-  if(!['SE3D','SE2D'].includes(sequence.toUpperCase()))throw Error('当前浏览器支持 SE3D、SE2D，文件标记为 '+sequence+'。');
-  const is3d=sequence.toUpperCase()==='SE3D',start=24+s1+s2;
+  const sequence=new TextDecoder('utf-16le').decode(await file.slice(sequenceOffset+4,sequenceOffset+4+seqBytes).arrayBuffer()).replace(/\0/g,'').trim().toUpperCase();
+  const family=spinEchoFamily(sequence),is3d=family==='SE3D'||family==='HSE3D';
+  if(!is3d && family!=='SE' && family!=='HSE')throw Error('支持 SE3D、HSE3D、SE 和 HSE，文件标记为 '+sequence+'。');
+  const start=24+s1+s2;
   const h=new DataView(await file.slice(start,start+16).arrayBuffer());
   if(h.byteLength!==16)throw Error('FID 首块头截断。');
   const shape=[h.getUint32(8,true),h.getUint32(4,true),h.getUint32(0,true)],groups=h.getUint32(12,true);
   const total=shape.reduce((a,b)=>a*b,1);
-  if(shape.some(n=>n<2)||groups!==1||total>16000000||start+16+8*total>file.size)throw Error('需要尺寸完整、单组且至少两层的三维 FID 数据。');
+  if(shape[0]<(is3d?2:1)||shape[1]<2||shape[2]<2||groups!==1||total>16000000||start+16+8*total>file.size)
+    throw Error('FID 首块矩阵、组数或数据大小不符合 '+sequence+' 的重建条件。');
   const [nz,ny,nx]=shape,plane=ny*nx;
   // Geometry comes from acquisition metadata, never from a reference image.
   // Validate it before the transform, but do not use it to change sampled values.
@@ -2710,7 +2750,7 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
     const entry=geometryCatalog[fingerprint];
     acquisitionMetadata={parameters:entry.parameters,source:entry.source||'采集参数 JSON',sourceKind:'catalog'};
   }
-  const geometry=acquisitionGeometry(acquisitionMetadata,shape);
+  const geometry=acquisitionGeometry(acquisitionMetadata,shape,sequence,is3d);
   const rawK=is3d?new Float32Array(total*2):null;
   const re=new Float64Array(total),im=new Float64Array(total),kbytes=new Uint8Array(total);
   let maxK=0;
@@ -2754,7 +2794,8 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
     plan.fovMm=[...resolvedFov];plan.geometrySource='acquisition-json';
   }
   const geometryNote=plan.geometrySource==='user'?'毫米刻度根据手工输入的三轴 FOV 计算。'
-    :geometry?'毫米刻度来自 '+geometry.source+' 的名义采集网格；保留全部过采样数据，完整网格覆盖范围由体素间距计算。'
+    :geometry?is3d?'毫米刻度来自 '+geometry.source+' 的名义采集网格；保留全部过采样数据，完整网格覆盖范围由体素间距计算。'
+      :'平面刻度来自 '+geometry.source+' 的视野和采样矩阵，切片间距按层厚与层间隙计算。'
     :'尚无三轴 FOV，按重建网格显示，坐标为体素；层号未与仪器核对。';
   const cropText=plan.phaseRows===ny?'保留全部相位行':'空间域相位行 '+plan.cropStart+'–'+(plan.cropStart+plan.phaseRows-1)+'（共 '+plan.phaseRows+' 行）';
   const result=buildResult(vox,{title:file.name,shape:outputShape,sequence,spacing,thickness:geometry?.sliceThicknessMm,spatialUnit:resolvedFov?'mm':'voxel',
@@ -2763,7 +2804,7 @@ async function readFID(file,fov,reconstruction={},fingerprint=null,acquisitionMe
     fovXYZMm:resolvedFov??undefined,nominalFovXYZMm:geometry?.nominalFovXYZMm,
     acquisitionGeometry:geometry??undefined,geometrySource:plan.geometrySource,geometrySourceFile:geometry?.source,
     spacingConvention:geometry&&plan.geometrySource!=='user'?'nominal-acquisition-grid':undefined,
-    sliceThicknessMm:geometry?.sliceThicknessMm,trMs:geometry?.trMs,teMs:geometry?.teMs,
+    sliceThicknessMm:geometry?.sliceThicknessMm,sliceGapMm:geometry?.sliceGapMm,trMs:geometry?.trMs,teMs:geometry?.teMs,
     reconstruction:plan,geometryNote,
     fftNote:'仅读取首个原始复数块；'+(is3d?'三维逆傅里叶变换':'逐层二维逆傅里叶变换')+'、取幅度；'+cropText+
       (plan.outputRows!==plan.phaseRows?'，三次插值至 '+nx+' × '+plan.outputRows:'')+'。'+
@@ -3566,21 +3607,29 @@ function showKspace(){
   grayPlane(el('kData'),kbytes,k*ny*nx,ny,nx,0,255);
   el('kRead').textContent='第 '+(k+1)+' / '+nz+' 平面';
 }
-async function activateDataset(data, source = '已导入', view = null) {
-  document.body.classList.add('preparing-images');
-  el('datasetSection').hidden=false;
-  el('volumeTools').hidden=false;
+async function activateDataset(data, source = '已导入', view = null, signal = null) {
   const {config,vox}=data,[nz,ny,nx]=config.shape;
   if(!data.labels)data.labels=new Uint8Array(vox.length);
   if(!data.slicePeaks)data.slicePeaks=slicePeaks(vox,config.shape);
+  signal?.throwIfAborted();
+  const detail=createSliceDisplay(data,()=>{if(activeDataset===data&&data.displayReady){volumeView?.refreshDisplay();showSpatial();}});
+  if(detail){
+    const cancel=()=>detail.dispose();
+    signal?.addEventListener('abort',cancel,{once:true});
+    try{await detail.ensure(config.initialIndex??Math.floor((nz-1)/2));}
+    catch(error){signal?.throwIfAborted();data.displayError=error.message;}
+    finally{signal?.removeEventListener('abort',cancel);}
+  }
+  signal?.throwIfAborted();
+  document.body.classList.add('preparing-images');
+  el('datasetSection').hidden=false;
+  el('volumeTools').hidden=false;
   fourierComparison?.destroy();fourierComparison=null;
   if(volumeView){volumeView.dispose();volumeView=null;el('volumeTools').innerHTML=originalVolumeControls;}
   activeDataset?.sliceDisplay?.dispose();
   spatialCropped=!!config.viewBox?.some((n,i)=>n!==[0,ny,0,nx][i]);el('dataCrop').hidden=!spatialCropped;
   activeDataset=data;data.displayReady=false;displayGain=view?.windowFactor||1;
-  data.sliceDisplay=createSliceDisplay(data,()=>{if(activeDataset===data&&data.displayReady){volumeView?.refreshDisplay();showSpatial();}});
-  if(data.sliceDisplay)await data.sliceDisplay.ensure(config.initialIndex??Math.floor((nz-1)/2)).catch(error=>{data.displayError=error.message;});
-  if(activeDataset!==data)return;
+  data.sliceDisplay=detail;
   volumeView=mountVolume(config,displayValues(data),data.labels,view?.reverseZ || false,vox,data.sliceDisplay,syncFourierView);
   if (view) volumeView.restoreView(view);
   bindVolumeActions();
@@ -3600,6 +3649,8 @@ async function activateDataset(data, source = '已导入', view = null) {
   el('acqMeta').textContent=meta.join(' · ');
   const kspace=a.kspace,hasK=!!(data.kbytes&&kspace);
   el('kCard').hidden=!hasK;
+  el('dataIndex').disabled=el('kIndex').disabled=nz===1;
+  el('useLayer').hidden=nz===1;
   if(hasK){
     el('kAxisLabel').textContent=kspace.axis==='slice'?'二维切片的频域平面':'kz 编码平面';
     el('kIndex').max=kspace.shape[0]-1;el('kIndex').value=Math.floor(kspace.shape[0]/2);
@@ -3613,7 +3664,7 @@ async function activateDataset(data, source = '已导入', view = null) {
   if(activeDataset!==data)return;
   data.displayReady=true;
   document.body.classList.remove('preparing-images');
-  el('startupStatus').hidden=true;
+  if(!signal?.aborted)el('startupStatus').hidden=true;
 }
 async function reverseZDirection() {
   if(!activeDataset)return;
@@ -3625,6 +3676,7 @@ function announce(message,error=false){
 }
 function setBusy(value){
   busy=value;el('progressUpload').removeAttribute('value');el('progressUpload').hidden=!value;el('sourceFiles').disabled=el('sourceFolder').disabled=value;
+  el('exampleSequence').disabled=value;
   if(activeDataset){updateFitAction();el('denoiseToggle').disabled=value;el('denoiseStrength').disabled=value;el('runClassify').disabled=value;}
   el('runUpload').disabled=value||!selectedFiles.length;el('uploadArea').setAttribute('aria-busy',String(value));
 }
@@ -3770,7 +3822,9 @@ async function processUpload(){
     const reconstruction=getReconstruction(files);
     setBusy(true);announce(localService?'正在由本机 Python 重建数据集…':'正在读取数据集…');
     const result=await (localService?serverReconstruct(files,fov,reconstruction):browserReconstruct(files,fov,reconstruction));
-    await activateDataset(result);announce('处理完成。已更新 '+result.config.shape[0]+' 层图像和三维视图。');
+    await activateDataset(result);
+    el('exampleSequence').value='';
+    announce(result.config.shape[0]===1?'处理完成。已显示单层 K 空间与二维重建图像。':'处理完成。已更新 '+result.config.shape[0]+' 层图像和三维视图。');
   }catch(error){announce(error.message||String(error),true);}
   finally{setBusy(false);}
 }
@@ -3789,16 +3843,16 @@ el('runUpload').onclick=processUpload;
 el('dataIndex').oninput=showSpatial;el('kIndex').oninput=showKspace;
 el('dataCrop').onclick=()=>{spatialCropped=!spatialCropped;showSpatial();};
 el('useLayer').onclick=()=>{volumeView.setLayer(el('dataIndex').valueAsNumber);el('volHeading').scrollIntoView({block:'start'});};
-async function loadPackedExample(signal) {
-  const tag=el('config');
-  const response=await fetch(tag.dataset.exampleSrc,{signal,cache:'force-cache'});
+async function loadPackedExample(signal, sequence) {
+  const assets=el('config').dataset,hard=sequence==='HSE3D';
+  const response=await fetch(hard?assets.hardExampleSrc:assets.exampleSrc,{signal,cache:'force-cache'});
   if(!response.ok)throw Error('无法加载示例数据。');
-  const total=Number(tag.dataset.exampleBytes);
+  const total=Number(hard?assets.hardExampleBytes:assets.exampleBytes);
   let loaded=0;
   const progress=new TransformStream({
     transform(chunk,controller){
       loaded+=chunk.byteLength;
-      if(!signal.aborted)el('startupStatus').textContent='正在加载示例数据… '+Math.min(100,Math.round(100*loaded/total))+'%';
+      if(!signal.aborted)el('startupStatus').textContent='正在加载 '+sequence+' 示例… '+Math.min(100,Math.round(100*loaded/total))+'%';
       controller.enqueue(chunk);
     }
   });
@@ -3814,7 +3868,7 @@ async function loadPackedExample(signal) {
   if(start+4*count+labelLength+kLength!==bytes.length || labelLength!==count)
     throw Error('示例数据长度不符。');
   const config=JSON.parse(new TextDecoder().decode(bytes.subarray(24,start)));
-  if(config.dtype!=='float32' || config.shape.reduce((a,b)=>a*b,1)!==count ||
+  if(config.sequence!==sequence || config.dtype!=='float32' || config.shape.reduce((a,b)=>a*b,1)!==count ||
      config.acquisition.kspace.shape.reduce((a,b)=>a*b,1)!==kLength)
     throw Error('示例采样矩阵不符。');
   const pixels=new Uint8Array(count*4);
@@ -3828,33 +3882,43 @@ async function loadPackedExample(signal) {
   const kbytes=bytes.slice(start+4*count+labelLength);
   return {config,vox:new Float32Array(pixels.buffer),labels,kbytes};
 }
-async function startViewer(signal){
-  const data=el('config').dataset.exampleSrc ? await loadPackedExample(signal) : decodePage(document);
-  signal.throwIfAborted();
-  await activateDataset(data, el('config').dataset.example === 'true' ? '内置示例' : '当前文件');
-}
-async function initializePage() {
-  el('sourceFiles').disabled=el('sourceFolder').disabled=false;
-  checkLocalServer();
+async function openExample(sequence){
+  exampleLoad?.abort();
   const controller=new AbortController();
   exampleLoad=controller;
+  const tag=el('config'),signal=controller.signal,packed=!!tag.dataset.exampleSrc;
   try {
-    if (!el('config').dataset.exampleSrc && el('config').textContent.trim()==='null') {
-      el('startupStatus').hidden=true;
-    } else {
-      el('startupStatus').textContent=el('config').dataset.exampleSrc ? '正在加载示例数据…' : '正在准备图像…';
-      await startViewer(controller.signal);
-    }
+    el('startupStatus').hidden=false;
+    el('startupStatus').textContent=packed?'正在加载 '+sequence+' 示例…':'正在准备图像…';
+    const data=packed?await loadPackedExample(signal,sequence):decodePage(document);
+    if(packed)data.exampleSequence=sequence;
+    await activateDataset(data,packed?'内置示例':'当前文件',null,signal);
   } catch(error) {
     if(controller.signal.aborted)return;
-    el('datasetSection').hidden=true;
-    el('volumeTools').hidden=true;
-    document.body.classList.remove('preparing-images');
+    if(!activeDataset?.displayReady){
+      el('datasetSection').hidden=el('volumeTools').hidden=true;
+      document.body.classList.remove('preparing-images');
+    }
+    el('exampleSequence').value=activeDataset?.exampleSequence||'';
     el('startupStatus').hidden=false;
-    el('startupStatus').textContent='示例加载未完成。可以刷新页面，或选择自己的数据开始处理。';
+    el('startupStatus').textContent='加载未完成，可重新选择示例或上传文件。'+(error.message||'');
   } finally {
     if(exampleLoad===controller)exampleLoad=null;
   }
+}
+function initializePage(){
+  el('sourceFiles').disabled=el('sourceFolder').disabled=false;
+  checkLocalServer();
+  const tag=el('config'),picker=el('exampleSequence');
+  el('examplePicker').hidden=!tag.dataset.hardExampleSrc;
+  picker.onchange=()=>{
+    if(busy||!picker.value)return;
+    selectedFiles=[];el('sourceFolder').value=el('sourceFiles').value='';
+    el('fileSelection').textContent='未选择文件';el('runUpload').disabled=true;announce('');
+    openExample(picker.value);
+  };
+  if(tag.dataset.exampleSrc || tag.textContent.trim()!=='null')openExample('SE3D');
+  else el('startupStatus').hidden=true;
 }
 window.addEventListener('mri-window-change',event=>{
   if(!activeDataset)return;
