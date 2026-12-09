@@ -192,11 +192,12 @@
     .viewer-images > .pane { display: block; grid-row: auto; }
   }
   #fourierSlice { cursor: crosshair; }
-  :is(#raw, #fourierSlice)[data-selecting="true"] { touch-action: none; }
+  :is(#raw, #fourierSlice)[data-selecting="true"] { touch-action: none; -webkit-user-select: none; user-select: none; }
   #regionOverlay { position: absolute; z-index: 2; box-sizing: border-box; pointer-events: none; border: 2px solid #90f4df; background: #43d2b629; box-shadow: 0 0 0 1px #132e33; }
+  #regionOverlay[data-shape="circle"] { border-radius: 50%; }
   .region-tools { display: flex; flex-wrap: wrap; align-content: start; align-items: center; gap: 5px 8px; margin-top: 7px; }
   .region-tools .hint:empty { display: none; }
-  #selectRegion[aria-pressed="true"] { background: var(--accent); color: white; }
+  .region-tools [aria-pressed="true"] { background: var(--accent); color: white; }
   .viewer-images .fourier-slice-stage:has(canvas[hidden]) { background: #eaf0e9; }
   @media (min-width: 760px) {
     .viewer-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
@@ -298,19 +299,20 @@
         <section id="fourierSlicePane" class="pane slice-pane" aria-labelledby="fourierSliceHeading">
           <div class="pane-head"><div class="slice-title"><h3 id="fourierSliceHeading">傅里叶横截面</h3><span class="meta" id="fourierSliceInfo"></span></div></div>
           <div class="image fourier-slice-stage">
-            <canvas id="fourierSlice" hidden tabindex="0" aria-label="三维傅里叶幅度体的当前横截面。点击可标记位置，左右方向键可切层。"></canvas>
+            <canvas id="fourierSlice" hidden tabindex="0" aria-describedby="regionHint" aria-label="三维傅里叶幅度体的当前横截面。点击可标记位置，左右方向键可切层。"></canvas>
             <div id="regionOverlay" aria-hidden="true" hidden></div>
             <div class="fourier-placeholder" id="fourierSliceEmpty"><p>生成三维傅里叶图像后，在这里查看对应截面。</p></div>
           </div>
           <div class="region-tools">
-            <button id="selectRegion" type="button" aria-pressed="false" aria-controls="fourierSlice" disabled>框选范围</button>
+            <button id="selectRegion" type="button" aria-pressed="false" aria-controls="fourierSlice" disabled>矩形框选</button>
+            <button id="selectCircle" type="button" aria-pressed="false" aria-controls="fourierSlice" disabled>圆形截取</button>
             <button id="resetRegion" type="button" disabled>恢复范围</button>
             <span class="hint" id="regionHint" role="status"></span>
           </div>
         </section>
         <section id="nativeSlicePane" class="pane slice-pane" hidden aria-labelledby="sliceHeading">
           <div class="pane-head"><div class="slice-title"><h3 id="sliceHeading">当前横截面</h3><span class="meta" id="sliceOffset"></span></div><span class="hint" id="markerText" role="status"></span></div>
-          <div class="image"><canvas id="raw" tabindex="0" aria-label="当前横截面，点击标记位置，左右键跳到相邻层。"></canvas></div>
+          <div class="image"><canvas id="raw" tabindex="0" aria-describedby="regionHint" aria-label="当前横截面，点击标记位置，左右键跳到相邻层。"></canvas></div>
           <div><p class="hint" id="sliceGeometry"></p></div>
         </section>
       </div>
@@ -772,6 +774,37 @@
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   const cubic=(a,b,c,d,t)=>b+.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));
 
+  // Slice-local physical coordinates, after undoing the acquisition shear.
+  // Both renderers intersect this footprint with the permitted z slab.
+  function createVolumeFootprint({circle,cx,cy,dx,dy,hx,hy,vx,vy,intersection}) {
+    if(!circle){
+      return {
+        rayInterval(ox,oy){
+          const x=intersection(vx,ox,hx),y=intersection(vy,oy,hy);
+          return [Math.max(x[0],y[0]),Math.min(x[1],y[1])];
+        },
+        contains:(x,y)=>Math.abs(x)<=hx && Math.abs(y)<=hy,
+        outline:[[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]]
+      };
+    }
+    // The native voxel at (col,row) has centre (col+.5,row+.5) in edge coordinates.
+    const x0=(circle.col-.5-cx)*dx,y0=(cy+.5-circle.row)*dy,r=circle.radius;
+    const speed2=vx*vx+vy*vy,r2=r*r;
+    const contains=(x,y)=>(x-x0)**2+(y-y0)**2<=r2;
+    const outline=Array.from({length:128},(_,i)=>{
+      const angle=2*Math.PI*i/128;
+      return [x0+r*Math.cos(angle),y0+r*Math.sin(angle)];
+    });
+    return {contains,outline,rayInterval(ox,oy){
+      if(speed2<1e-24)return contains(ox,oy)?[-Infinity,Infinity]:[1,0];
+      const x=ox-x0,y=oy-y0,cross=x*vy-y*vx;
+      const disc=r2*speed2-cross*cross;
+      if(disc<0)return [1,0];
+      const mid=-(x*vx+y*vy)/speed2,half=Math.sqrt(disc)/speed2;
+      return [mid-half,mid+half];
+    }};
+  }
+
   function createFourierVolumeView(canvas,sourceConfig,result,options={}) {
     if(!canvas?.getContext)throw new TypeError('A canvas is required for the Fourier volume view.');
     let values=result?.values;
@@ -786,7 +819,7 @@
       result.coordinateConvention!=='native-nodes'||result.nativeIndexOffset?.some(n=>n!==0))
       throw new RangeError('The Fourier display requires a uniform native-node-aligned volume.');
     const [nz,ny,nx]=nativeShape,[denseZ,denseY,denseX]=shape,plane=denseY*denseX;
-    const spacing=sourceConfig.spacing||[1,1,1], [dz,dy,dx]=spacing;
+    const spacing=options.displaySpacing||sourceConfig.spacing||[1,1,1], [dz,dy,dx]=spacing;
     if(!spacing.every(n=>Number.isFinite(n)&&n>0))throw new RangeError('Invalid native voxel spacing.');
     const centers=sourceConfig.zPositions?.map(z=>z-sourceConfig.zPositions[0])||Array.from({length:nz},(_,k)=>k*dz);
     if(centers.length!==nz||centers.some((z,k)=>!Number.isFinite(z)||Math.abs(z-k*dz)>Math.max(1e-6,dz*1e-4)))
@@ -808,7 +841,7 @@
     const cutoff=clamp(Number(sourceConfig.cutoff)||0,0,globalPeak);
     const opacitySpan=Math.max((globalPeak-cutoff)*.42,globalPeak*.05,Number.EPSILON);
     const state={z:centers[clamp(sourceConfig.initialIndex??Math.floor((nz-1)/2),0,nz-1)],
-      yaw:-.34,elevation:.77,zoom:1,cut:true,cropped:true,regionBox:null,globalOpacity:1,
+      yaw:-.34,elevation:.77,zoom:1,cut:true,cropped:true,regionBox:null,regionCircle:null,globalOpacity:1,
       windowFactor:1,reverseZ:false,marker:null};
     const context=canvas.getContext('2d',{alpha:false});
     const raster=document.createElement('canvas'),rasterContext=raster.getContext('2d',{alpha:false});
@@ -869,6 +902,7 @@
       const ca=Math.cos(state.yaw),sa=Math.sin(state.yaw),cb=Math.cos(state.elevation),sb=Math.sin(state.elevation);
       const rx=ca,ry=sa,ux=-sb*sa,uy=sb*ca,uz=cb,nxx=cb*sa,nyy=-cb*ca,nzz=sb;
       const vz=-nzz,vx=-nxx-sx*vz,vy=-nyy-sy*vz;
+      const footprint=createVolumeFootprint({circle:state.regionCircle,cx,cy,dx,dy,hx,hy,vx,vy,intersection});
       const quality=fast?.42:.84,cols=Math.max(1,Math.round(w*quality)),rows=Math.max(1,Math.round(h*quality));
       if(raster.width!==cols)raster.width=cols;if(raster.height!==rows)raster.height=rows;
       const image=rasterContext.createImageData(cols,rows),pixels=image.data;
@@ -880,8 +914,8 @@
         for(let col=0;col<cols;col++){
           const x=((col+.5)/quality-centerX)/scale,oz=y*uz+nzz*scene;
           const ox=x*rx+y*ux+nxx*scene-sx*oz,oy=x*ry+y*uy+nyy*scene-sy*oz;
-          const hitX=intersection(vx,ox,hx),hitY=intersection(vy,oy,hy),hitZ=intersection(vz,oz-zCentre,hz);
-          const begin=Math.max(hitX[0],hitY[0],hitZ[0]),end=Math.min(hitX[1],hitY[1],hitZ[1]);
+          const hitXY=footprint.rayInterval(ox,oy),hitZ=intersection(vz,oz-zCentre,hz);
+          const begin=Math.max(hitXY[0],hitZ[0]),end=Math.min(hitXY[1],hitZ[1]);
           let light=0,transmission=1;
           if(begin<=end){
             let gx=cx+(ox+begin*vx)/dx,gy=cy-(oy+begin*vy)/dy,z=oz+begin*vz+zMid;
@@ -912,7 +946,7 @@
             const x=((col+.5)/ratio-centerX)/scale,oz=y*uz+nzz*scene;
             const ox=x*rx+y*ux+nxx*scene-sx*oz,oy=x*ry+y*uy+nyy*scene-sy*oz;
             const distance=(cap-oz)/vz,px=ox+distance*vx,py=oy+distance*vy;
-            if(distance<0||px < -hx||px > hx||py < -hy||py > hy)continue;
+            if(distance<0||!footprint.contains(px,py))continue;
             const signal=sampleCap(info.denseIndex,cx+px/dx,cy-py/dy);
             const opacity=state.globalOpacity*clamp(signal/fade,0,1),gray=255*clamp(signal/(upper||1),0,1),i=4*(row*cw+col);
             rgba[i]=rgba[i+1]=rgba[i+2]=gray;rgba[i+3]=255*opacity;
@@ -923,10 +957,10 @@
       const project=(x,y,z)=>{const wx=x+sx*z,wy=y+sy*z;return[centerX+(rx*wx+ry*wy)*scale,centerY-(ux*wx+uy*wy+uz*z)*scale];};
       if(state.cut){
         context.strokeStyle='#80d7c6';context.lineWidth=1;context.beginPath();
-        [[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].forEach(([x,y],i)=>{const p=project(x,y,cap);if(i)context.lineTo(...p);else context.moveTo(...p);});
+        footprint.outline.forEach(([x,y],i)=>{const p=project(x,y,cap);if(i)context.lineTo(...p);else context.moveTo(...p);});
         context.closePath();context.stroke();
         const m=state.marker;
-        if(m&&vz<0&&m.row>=top&&m.row<bottom&&m.col>=left&&m.col<right){
+        if(m&&vz<0&&footprint.contains((m.col-cx)*dx,(cy-m.row)*dy)){
           const [x,y]=project((m.col-cx)*dx,(cy-m.row)*dy,cap);context.strokeStyle='#ffc46b';context.lineWidth=1.8;
           context.beginPath();context.arc(x,y,5,0,Math.PI*2);context.stroke();
         }
@@ -953,6 +987,7 @@
       for(const name of ['yaw','elevation','zoom','z','windowFactor','globalOpacity'])if(Number.isFinite(view[name]))state[name]=view[name];
       for(const name of ['cut','cropped','reverseZ'])if(typeof view[name]==='boolean')state[name]=view[name];
       if(Object.hasOwn(view,'regionBox'))state.regionBox=view.regionBox?[...view.regionBox]:null;
+      if(Object.hasOwn(view,'regionCircle'))state.regionCircle=view.regionCircle?{...view.regionCircle}:null;
       if(Object.hasOwn(view,'marker'))state.marker=view.marker?{row:view.marker.row,col:view.marker.col}:null;
       state.z=clamp(state.z,0,endZ);state.elevation=clamp(state.elevation,-1.55,1.55);state.zoom=clamp(state.zoom,.55,3);
       state.windowFactor=clamp(state.windowFactor,.05,1.8);state.globalOpacity=clamp(state.globalOpacity,0,1);
@@ -984,6 +1019,7 @@
     }};
   }
   globalThis.createFourierVolumeView=createFourierVolumeView;
+  globalThis.createVolumeFootprint=createVolumeFootprint;
 })();
 </script>
 <script>/* Optional, original-K-space SE3D reconstruction. No reference images are used. */
@@ -994,28 +1030,44 @@
 function createSliceRegionSelector(canvas, onSelect) {
   const doc = canvas.ownerDocument;
   const select = doc.getElementById('selectRegion'), reset = doc.getElementById('resetRegion');
+  const circleButton = doc.getElementById('selectCircle');
   const overlay = doc.getElementById('regionOverlay'), hint = doc.getElementById('regionHint');
   const events = new AbortController(), options = {signal:events.signal};
-  const instructions = '拖动框选，Esc 取消。键盘可用方向键移动，按两次回车确定对角。';
-  let area, currentRegion, selecting = false, anchor, cursor, pointerId = null, suppressClick = false;
+  const instructions = {rectangle:'拖动框选，Esc 取消。键盘可用方向键移动，按两次回车确定对角。',
+    circle:'从圆心拖到边缘，或依次点选圆心和边缘。方向键移动，回车确认，Esc 取消。'};
+  let area, currentRegion, currentCircle, selecting = null, anchor, cursor, pointerId = null, suppressClick = false;
+  let waitingForEdge = false;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
 
   function explain(text) { if (hint && hint.textContent !== text) hint.textContent = text; }
   function selectedSize() {
     if (!currentRegion) return '';
+    if (currentCircle) return area.unit ? '圆形选区 · 直径 '+Number((2*currentCircle.radius).toPrecision(3))+' '+area.unit : '圆形选区';
     const [top,bottom,left,right] = currentRegion;
     return '选区 '+(right-left)+' × '+(bottom-top)+' 体素';
+  }
+  function selectionGeometry() {
+    const start = anchor || cursor;
+    const {left,right,top,bottom,dx,dy} = area;
+    if (selecting === 'circle') {
+      const {col,row} = start;
+      const radius = Math.min(Math.hypot((cursor.col-col)*dx, (cursor.row-row)*dy),
+        (col-left)*dx, (right-col)*dx, (row-top)*dy, (bottom-row)*dy);
+      return {edges:[row-radius/dy,row+radius/dy,col-radius/dx,col+radius/dx],circle:{col,row,radius}};
+    }
+    return {edges:[Math.min(start.row,cursor.row),Math.max(start.row,cursor.row),
+      Math.min(start.col,cursor.col),Math.max(start.col,cursor.col)],circle:null};
   }
   function drawPreview() {
     if (!selecting || !cursor || !area) { overlay.hidden = true; return; }
     const {left,right,top,bottom,x,y,w,h} = area;
-    const start = anchor || cursor;
+    const {edges:[r0,r1,c0,c1]} = selectionGeometry();
     const px = w/(right-left), py = h/(bottom-top);
-    const width = Math.abs(cursor.col-start.col)*px, height = Math.abs(cursor.row-start.row)*py;
-    overlay.style.left = (x+(Math.min(start.col,cursor.col)-left)*px)+'px';
-    overlay.style.top = (y+(Math.min(start.row,cursor.row)-top)*py)+'px';
-    overlay.style.width = Math.max(3,width)+'px';
-    overlay.style.height = Math.max(3,height)+'px';
+    overlay.dataset.shape = selecting;
+    overlay.style.left = (x+(c0-left)*px)+'px';
+    overlay.style.top = (y+(r0-top)*py)+'px';
+    overlay.style.width = Math.max(3,(c1-c0)*px)+'px';
+    overlay.style.height = Math.max(3,(r1-r0)*py)+'px';
     overlay.hidden = false;
   }
   function release() {
@@ -1026,11 +1078,12 @@ function createSliceRegionSelector(canvas, onSelect) {
   function setSelecting(value) {
     release();
     selecting = value;
-    anchor = null; cursor = null;
-    select.setAttribute('aria-pressed', String(value));
-    canvas.dataset.selecting = String(value);
+    waitingForEdge = false; anchor = null; cursor = null;
+    select.setAttribute('aria-pressed', String(value === 'rectangle'));
+    circleButton.setAttribute('aria-pressed', String(value === 'circle'));
+    canvas.dataset.selecting = String(Boolean(value));
     drawPreview();
-    explain(value ? instructions : selectedSize());
+    explain(value ? instructions[value] : selectedSize());
     if (value) canvas.focus({preventScroll:true});
   }
   function point(event, mustHit) {
@@ -1042,17 +1095,18 @@ function createSliceRegionSelector(canvas, onSelect) {
   }
   function commit() {
     if (!anchor || !cursor) return;
-    const spanX = Math.abs(cursor.col-anchor.col)*area.w/(area.right-area.left);
-    const spanY = Math.abs(cursor.row-anchor.row)*area.h/(area.bottom-area.top);
-    const box = [Math.floor(Math.min(anchor.row,cursor.row)), Math.ceil(Math.max(anchor.row,cursor.row)),
-                 Math.floor(Math.min(anchor.col,cursor.col)), Math.ceil(Math.max(anchor.col,cursor.col))];
+    const {edges:[r0,r1,c0,c1],circle} = selectionGeometry();
+    const spanX = (c1-c0)*area.w/(area.right-area.left);
+    const spanY = (r1-r0)*area.h/(area.bottom-area.top);
+    const box = [Math.max(area.top,Math.floor(r0)), Math.min(area.bottom,Math.ceil(r1)),
+                 Math.max(area.left,Math.floor(c0)), Math.min(area.right,Math.ceil(c1))];
     // A stray tap or a near-line does not change the view.
     if (spanX < 3 || spanY < 3 || box[1]-box[0] < 2 || box[3]-box[2] < 2) {
-      anchor = null; cursor = null; drawPreview();
+      waitingForEdge = false; anchor = null; cursor = null; drawPreview();
       explain('选区太小，请重新框选。'); return;
     }
     setSelecting(false);
-    onSelect({regionBox:box, cropped:true});
+    onSelect({regionBox:box, regionCircle:circle, cropped:true});
   }
   function cancelPointer(event) {
     if (event.pointerId === pointerId) setSelecting(false);
@@ -1061,33 +1115,45 @@ function createSliceRegionSelector(canvas, onSelect) {
     if (!event.isPrimary || event.button !== 0) return;
     suppressClick = selecting;
     if (!selecting || pointerId !== null) return;
-    anchor = point(event, true); cursor = anchor;
-    if (!anchor) { drawPreview(); return; }
+    const start = point(event,true);
+    if (!start) return;
+    if (!waitingForEdge) anchor = start;
+    cursor = start;
     pointerId = event.pointerId; canvas.setPointerCapture(pointerId);
     event.preventDefault(); drawPreview();
   }, options);
   canvas.addEventListener('pointermove', event => {
-    if (event.pointerId !== pointerId) return;
+    if (event.pointerId !== pointerId && !(waitingForEdge && pointerId === null && event.isPrimary)) return;
     cursor = point(event,false); drawPreview();
   }, options);
   canvas.addEventListener('pointerup', event => {
     if (event.pointerId !== pointerId) return;
-    cursor = point(event,false); release(); commit();
+    cursor = point(event,false); release();
+    if (selecting === 'circle' && !waitingForEdge && Math.hypot(
+      (cursor.col-anchor.col)*area.w/(area.right-area.left),
+      (cursor.row-anchor.row)*area.h/(area.bottom-area.top)) < 3) {
+      waitingForEdge = true;
+      explain('已定圆心，点选圆周上的一点。Esc 取消。');
+      drawPreview(); return;
+    }
+    commit();
   }, options);
   canvas.addEventListener('pointercancel', cancelPointer, options);
   canvas.addEventListener('lostpointercapture', cancelPointer, options);
-  select.addEventListener('click', () => { if (area) setSelecting(!selecting); }, options);
+  for (const [button,shape] of [[select,'rectangle'],[circleButton,'circle']]) {
+    button.addEventListener('click', () => { if (area) setSelecting(selecting === shape ? null : shape); }, options);
+  }
   reset.addEventListener('click', () => {
     setSelecting(false);
-    onSelect({regionBox:null,cropped:true});
+    onSelect({regionBox:null,regionCircle:null,cropped:true});
   }, options);
   canvas.addEventListener('blur', event => {
-    if (selecting && event.relatedTarget !== select) setSelecting(false);
+    if (selecting && event.relatedTarget !== select && event.relatedTarget !== circleButton) setSelecting(false);
   }, options);
-  select.disabled = false;
+  select.disabled = circleButton.disabled = false;
   return {
-    update(nextArea, region) {
-      area = nextArea; currentRegion = region;
+    update(nextArea, region, circle) {
+      area = nextArea; currentRegion = region; currentCircle = circle;
       reset.disabled = !currentRegion;
       if (selecting) drawPreview(); else explain(selectedSize());
     },
@@ -1111,7 +1177,7 @@ function createSliceRegionSelector(canvas, onSelect) {
       return true;
     },
     destroy() {
-      events.abort(); setSelecting(false); select.disabled = reset.disabled = true;
+      events.abort(); setSelecting(false); select.disabled = circleButton.disabled = reset.disabled = true;
       explain('');
     }
   };
@@ -1121,6 +1187,7 @@ function createFourierSection(canvas, config, result, onSelect) {
   const [, nativeRows, nativeCols] = config.shape;
   const [, denseRows, denseCols] = result.shape;
   const [, dy, dx] = displaySpacing(config);
+  const relativeSpacing = config.spatialUnit === 'voxel' && Boolean(config.referenceDisplaySpacing);
   const fullBox = [0, nativeRows, 0, nativeCols];
   const factor = result.factor;
   const regionSelector = createSliceRegionSelector(canvas, onSelect);
@@ -1137,12 +1204,14 @@ function createFourierSection(canvas, config, result, onSelect) {
     const pw = Math.max(1, Math.round(extentX * scale * ratio));
     const ph = Math.max(1, Math.round(extentY * scale * ratio));
     const x = Math.round((width - pw) / 2), y = Math.round((height - ph) / 2);
-    hitBox = {x:x / ratio, y:y / ratio, w:pw / ratio, h:ph / ratio, top, bottom, left, right};
-    regionSelector.update(hitBox, selectedView.regionBox);
+    const circle = selectedView.regionCircle;
+    hitBox = {x:x / ratio, y:y / ratio, w:pw / ratio, h:ph / ratio, top, bottom, left, right, dx, dy,
+      unit:relativeSpacing ? '' : planeInfo.unit};
+    regionSelector.update(hitBox, selectedView.regionBox, circle);
     const rasterKey = [planeInfo.denseIndex, top, bottom, left, right, pw, ph].join(',');
     const upper = (planeInfo.peak || 1) * (selectedView.windowFactor || 1);
     const marker = selectedView.marker;
-    const paintKey = [rasterKey, upper, width, height, ratio, marker?.row, marker?.col].join(',');
+    const paintKey = [rasterKey, upper, width, height, ratio, marker?.row, marker?.col, circle?.row, circle?.col, circle?.radius].join(',');
     if (paintKey === lastPaint) return;
     if (lastRaster !== rasterKey) {
       const planeSize = denseRows * denseCols;
@@ -1170,7 +1239,8 @@ function createFourierSection(canvas, config, result, onSelect) {
       image.data[index + 3] = 255;
     }
     context.putImageData(image, x, y);
-    if (marker && marker.row >= top && marker.row < bottom && marker.col >= left && marker.col < right) {
+    if (marker && marker.row >= top && marker.row < bottom && marker.col >= left && marker.col < right
+        && sliceCircleContains(circle, marker.row+.5, marker.col+.5, dx, dy)) {
       context.beginPath();
       context.strokeStyle = '#ffc46b';
       context.lineWidth = 1.8;
@@ -1178,6 +1248,7 @@ function createFourierSection(canvas, config, result, onSelect) {
         hitBox.y + (marker.row - top + 0.5) * hitBox.h / (bottom-top), 5, 0, 2 * Math.PI);
       context.stroke();
     }
+    if (circle) maskSliceCircle(context,hitBox,circle,'#10191d');
     const quarter = extentX / 4, power = 10 ** Math.floor(Math.log10(quarter));
     const base = quarter / power, bar = (base < 2 ? 1 : base < 5 ? 2 : 5) * power;
     const barX = hitBox.x + 8, barY = hitBox.y + hitBox.h - 9, endX = barX + bar * scale;
@@ -1193,7 +1264,11 @@ function createFourierSection(canvas, config, result, onSelect) {
     const {x, y, w, h, top, bottom, left, right} = hitBox;
     const u = (event.clientX - rect.left - x) / w, v = (event.clientY - rect.top - y) / h;
     if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || u >= 1 || v < 0 || v >= 1) return;
-    onSelect({marker:{row:top + Math.floor(v * (bottom - top)), col:left + Math.floor(u * (right - left))},cut:true});
+    const row = top+v*(bottom-top), col = left+u*(right-left);
+    const marker = {row:Math.floor(row),col:Math.floor(col)};
+    const circle = selectedView.regionCircle;
+    if (!sliceCircleContains(circle,row,col,dx,dy) || !sliceCircleContains(circle,marker.row+.5,marker.col+.5,dx,dy)) return;
+    onSelect({marker,cut:true});
   }
   function keydown(event) {
     if (regionSelector.handleKey(event)) return;
@@ -1225,6 +1300,7 @@ function createFourierComparison(data, getView, changeView) {
   const placeholder=byId('fourierPlaceholder'),button=byId('runFourierVolume');
   const progress=byId('fourierProgress'),status=byId('fourierStatus'),info=byId('fourierPlaneInfo');
   const source=data.config.fourierSource;
+  const spacing=displaySpacing(data.config);
   const sliceCanvas=byId('fourierSlice'),sliceInfo=byId('fourierSliceInfo'),sliceEmpty=byId('fourierSliceEmpty');
   let renderer=null,section=null,worker=null,workerUrl=null,disposed=false,running=false;
   const abort=new AbortController();
@@ -1245,7 +1321,9 @@ function createFourierComparison(data, getView, changeView) {
       let readout='傅里叶面 '+(p.denseIndex+1)+' / '+result.shape[0]+' · z = '+Number(sampled.toFixed(4))+' '+unit;
       if(view.marker){
         const {row,col}=view.marker,[,rows,cols]=result.shape, f=result.factor;
-        if(Number.isInteger(row)&&Number.isInteger(col)&&row>=0&&row*f<rows&&col>=0&&col*f<cols){
+        const [top,bottom,left,right]=view.regionBox || [0,rows/f,0,cols/f];
+        if(Number.isInteger(row)&&Number.isInteger(col)&&row>=top&&row<bottom&&col>=left&&col<right
+          && sliceCircleContains(view.regionCircle,row+.5,col+.5,spacing[2],spacing[1])){
           const value=result.values[(p.denseIndex*rows+row*f)*cols+col*f];
           readout+=' · 第 '+(row+1)+' 行，第 '+(col+1)+' 列，幅度 '+Number(value.toPrecision(4));
         }
@@ -1257,7 +1335,7 @@ function createFourierComparison(data, getView, changeView) {
   async function showResult(result){
     if(disposed)return;
     canvas.hidden=false;info.hidden=false;placeholder.hidden=true;
-    renderer=createFourierVolumeView(canvas,data.config,result,{onViewChange:view=>changeView(view)});
+    renderer=createFourierVolumeView(canvas,data.config,result,{displaySpacing:spacing,onViewChange:view=>changeView(view)});
     sliceCanvas.hidden=false;sliceEmpty.hidden=true;
     section=createFourierSection(sliceCanvas,data.config,result,changeView);
     sync(getView());
@@ -1569,6 +1647,25 @@ function displaySpacing(config) {
     return [1,ref[1]/ref[0],ref[2]/ref[0]];
   return config.spacing;
 }
+// Circle centres use native voxel-edge coordinates. Radius uses displaySpacing units.
+function sliceCircleContains(circle, edgeRow, edgeCol, dx, dy) {
+  return !circle || ((edgeCol-circle.col)*dx)**2+((edgeRow-circle.row)*dy)**2 <= circle.radius**2;
+}
+function maskSliceCircle(context, area, circle, background) {
+  if (!circle) return;
+  const {x,y,w,h,top,bottom,left,right,dx,dy}=area;
+  const px=w/(right-left), py=h/(bottom-top);
+  const cx=x+(circle.col-left)*px, cy=y+(circle.row-top)*py;
+  // putImageData bypasses the canvas clip. Mask the painted slice and its overlays together.
+  const outside=new Path2D();
+  outside.rect(0,0,context.canvas.clientWidth,context.canvas.clientHeight);
+  outside.moveTo(cx+circle.radius*px/dx,cy);
+  outside.ellipse(cx,cy,circle.radius*px/dx,circle.radius*py/dy,0,0,2*Math.PI);
+  context.save();
+  context.fillStyle=background;
+  context.fill(outside,'evenodd');
+  context.restore();
+}
 function reverseVolumeDisplay(config,vox,labels) {
   const [depth,height,width]=config.shape,plane=height*width,last=depth-1;
   const centers=config.zPositions.map(z=>z-config.zPositions[0]),extent=centers[last];
@@ -1653,7 +1750,7 @@ const fullBox = [0, height, 0, width];
 const sampleBox = config.viewBox || fullBox;
 const initial = clamp(config.initialIndex ?? Math.floor((depth - 1) / 2), 0, last);
 const state = {z: centers[initial], upper: initialHigh, windowFactor: 1, windowPeak: 0, yaw: -.34, elevation: .77, zoom: 1,
-               cut: true, box: sampleBox, marker: null, colored: candidates.counts.slice(1).some(n => n > 0),
+               cut: true, box: sampleBox, regionCircle: null, marker: null, colored: candidates.counts.slice(1).some(n => n > 0),
                globalOpacity: 1, selected: null, focusFit: null};
 
 // At equal physical distances the lower (first) slice is the nearest.
@@ -1872,10 +1969,20 @@ if (regionStage !== el('regionOverlay').parentElement) {
   else el('sliceGeometry').before(regionTools);
 }
 el('selectRegion').setAttribute('aria-controls', regionCanvas.id);
-const nativeSelector = hasFourierSource ? null : createSliceRegionSelector(raw, ({regionBox}) => {
+el('selectCircle').setAttribute('aria-controls', regionCanvas.id);
+const nativeSelector = hasFourierSource ? null : createSliceRegionSelector(raw, ({regionBox,regionCircle}) => {
   state.box = regionBox || sampleBox;
+  setRegionCircle(regionCircle);
   update();
 });
+function setRegionCircle(circle) {
+  state.regionCircle=circle??null;
+  const m=state.marker;
+  if(m && !sliceCircleContains(circle,m.row+.5,m.col+.5,dx,dy)){
+    state.marker=null;
+    state.selected=null;
+  }
+}
 const rawCtx = raw.getContext('2d',{alpha:false}), ctx = three.getContext('2d',{alpha:false});
 let rawRect = null, smoothPlaneCache = null;
 function drawPlane() {
@@ -1888,9 +1995,8 @@ function drawPlane() {
   const pw=Math.max(1,Math.round(mmW*scale*ratio)),ph=Math.max(1,Math.round(mmH*scale*ratio));
   const ox=Math.round((raw.width-pw)/2),oy=Math.round((raw.height-ph)/2);
   const dw=pw/ratio,dh=ph/ratio,x=ox/ratio,y=oy/ratio;
-  rawRect={x,y,dw,dh};
-  nativeSelector.update({x,y,w:dw,h:dh,top,bottom,left,right},
-    state.box===sampleBox || state.box===fullBox ? null : state.box);
+  rawRect={x,y,w:dw,h:dh,top,bottom,left,right,dx,dy,unit:referenceGeometry?'':unit};
+  nativeSelector.update(rawRect,state.box===sampleBox || state.box===fullBox ? null : state.box,state.regionCircle);
   const at = locate(state.z), contrast = 255/(state.upper-windowLow||1);
   const detailed=detailedPlane(at);
   const cacheKey=[state.z,top,bottom,left,right,pw,ph,detailed?.key||'native'].join(',');
@@ -1932,6 +2038,7 @@ function drawPlane() {
     if(m.row>=top && m.row<bottom && m.col>=left && m.col<right)
       mark(rawCtx, x+(m.col-left+.5)*dx*scale,y+(m.row-top+.5)*dy*scale);
   }
+  maskSliceCircle(rawCtx,rawRect,state.regionCircle,'#10191d');
   drawScale(rawCtx,x+8,y+dh-9,scale,mmW);
   if(sliceDisplay&&!detailed){rawCtx.fillStyle='#ffffff';rawCtx.font='12px sans-serif';rawCtx.fillText(sliceDisplay.failed?'细节加载失败，显示原始网格':'正在重建本层细节…',x+10,y+20);}
 }
@@ -1987,6 +2094,7 @@ function drawVolume(fast){
   const ca=Math.cos(state.yaw),sa=Math.sin(state.yaw),cb=Math.cos(state.elevation),sb=Math.sin(state.elevation);
   const rx=ca,ry=sa,ux=-sb*sa,uy=sb*ca,uz=cb,nx=cb*sa,ny=-cb*ca,nz=sb;
   const vz=-nz, vx=-nx-shearX*vz, vy=-ny-shearY*vz;
+  const footprint=createVolumeFootprint({circle:state.regionCircle,cx,cy,dx,dy,hx,hy,vx,vy,intersection});
   const quality=fast?.42:.84;
   const cols=Math.max(1,Math.round(w*quality)),rows=Math.max(1,Math.round(h*quality));
   if(raster.width!==cols||raster.height!==rows){raster.width=cols;raster.height=rows}
@@ -2016,8 +2124,8 @@ function drawVolume(fast){
       const x=((col+.5)/quality-centerX)/scale;
       const oz=y*uz+nz*scene;
       const ox=x*rx+y*ux+nx*scene-shearX*oz, oy=x*ry+y*uy+ny*scene-shearY*oz;
-      const hitX=intersection(vx,ox,hx), hitY=intersection(vy,oy,hy), hitZ=intersection(vz,oz-zCentre,hz);
-      const start=Math.max(hitX[0],hitY[0],hitZ[0]),end=Math.min(hitX[1],hitY[1],hitZ[1]);
+      const hitXY=footprint.rayInterval(ox,oy),hitZ=intersection(vz,oz-zCentre,hz);
+      const start=Math.max(hitXY[0],hitZ[0]),end=Math.min(hitXY[1],hitZ[1]);
       let a=0,b=0,c=0,t=1;
       if(start<=end){
         let gx=cx+(ox+start*vx)/dx,gy=cy-(oy+start*vy)/dy,z=oz+start*vz+zMid;
@@ -2084,13 +2192,13 @@ function drawVolume(fast){
   };
   if(state.cut){
     ctx.strokeStyle='#80d7c6';ctx.lineWidth=1;ctx.beginPath();
-    [[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].forEach(([x,y],i)=>{
+    footprint.outline.forEach(([x,y],i)=>{
       const [screenX,screenY]=project(x,y,cap); if(i)ctx.lineTo(screenX,screenY);else ctx.moveTo(screenX,screenY);
     });
     ctx.closePath();ctx.stroke();
     if(state.marker&&nz>.035){
       const m=state.marker;
-      if(m.row>=top && m.row<bottom && m.col>=left && m.col<right)
+      if(footprint.contains((m.col-cx)*dx,(cy-m.row)*dy))
         mark(ctx,...project((m.col-cx)*dx,(cy-m.row)*dy,cap));
     }
   }
@@ -2099,7 +2207,7 @@ function drawVolume(fast){
   drawFitContours(ctx, ([wx,wy,z]) => {
     const x=wx-shearX*z - (cx-(width-1)/2)*dx;
     const y=wy-shearY*z - ((height-1)/2-cy)*dy;
-    if(Math.abs(x)>hx+tolerance || Math.abs(y)>hy+tolerance)return null;
+    if(!footprint.contains(x,y))return null;
     return project(x,y,z-zMid);
   },true);
   drawScale(ctx,15,h-17,scale,Math.min(mmW,w/scale));
@@ -2206,15 +2314,19 @@ el('homeCam').onclick=resetCamera;
 el('landmark').onclick=()=>{
   const m=config.landmark;if(!m)return;
   state.selected=null;
-  state.marker={row:m.row,col:m.col};state.box=sampleBox;resetCamera();setZ(centers[m.index]);
+  state.marker={row:m.row,col:m.col};state.box=sampleBox;setRegionCircle(null);resetCamera();setZ(centers[m.index]);
 };
 raw.addEventListener('click',event=>{
   if(!rawRect || nativeSelector?.blockClick())return;
-  const rect=raw.getBoundingClientRect(),{x,y,dw,dh}=rawRect;
-  const a=(event.clientX-rect.left-x)/dw,b=(event.clientY-rect.top-y)/dh;
+  const rect=raw.getBoundingClientRect(),{x,y,w,h}=rawRect;
+  const a=(event.clientX-rect.left-x)/w,b=(event.clientY-rect.top-y)/h;
   if(a<0||a>=1||b<0||b>=1)return;
   const [top,bottom,left,right]=state.box;
-  state.marker={row:top+Math.floor(b*(bottom-top)),col:left+Math.floor(a*(right-left))};
+  const edgeRow=top+b*(bottom-top),edgeCol=left+a*(right-left);
+  const row=Math.floor(edgeRow),col=Math.floor(edgeCol);
+  if(!sliceCircleContains(state.regionCircle,edgeRow,edgeCol,dx,dy) ||
+     !sliceCircleContains(state.regionCircle,row+.5,col+.5,dx,dy))return;
+  state.marker={row,col};
   const offset=locate(state.z).nearest*planeSize+state.marker.row*width+state.marker.col;
   state.selected=pointById.get(labels[offset]+'-'+instances[offset]) ?? null;
   state.cut=true;update();
@@ -2321,14 +2433,15 @@ el('globalOpacity').oninput=event=>{
 const observer=new ResizeObserver(()=>{drawPlane();scheduleVolume()});observer.observe(document.querySelector('.viewer-panels'));
 function viewState(){return {reverseZ,materials:{visible:[...visible],inverted:[...inverted],colors:[...classColors],opacity:[...classOpacity],colored:state.colored,fit:el('fitOverlay').checked,filter:el('filterMode').value},z:state.z,yaw:state.yaw,elevation:state.elevation,zoom:state.zoom,
     upper:state.upper,windowFactor:state.windowFactor,windowPeak:state.windowPeak,cut:state.cut,cropped:state.box!==fullBox||state.box===sampleBox,
-    regionBox:state.box===sampleBox||state.box===fullBox?null:[...state.box],globalOpacity:state.globalOpacity,marker:state.marker?{...state.marker}:null};}
+    regionBox:state.box===sampleBox||state.box===fullBox?null:[...state.box],regionCircle:state.regionCircle?{...state.regionCircle}:null,
+    globalOpacity:state.globalOpacity,marker:state.marker?{...state.marker}:null};}
 update();
 return {
   ready,
   refreshDisplay(){windowZ=NaN;update();},
   getView:viewState,
   restoreView(saved){
-    const {cropped,regionBox,reverseZ:direction,materials,upper,windowFactor,windowPeak,...camera}=saved;
+    const {cropped,regionBox,regionCircle,reverseZ:direction,materials,upper,windowFactor,windowPeak,...camera}=saved;
     if(materials){
       visible.splice(0,visible.length,...materials.visible);
       inverted.splice(0,inverted.length,...materials.inverted);
@@ -2355,6 +2468,9 @@ return {
       && regionBox[0]>=0 && regionBox[0]<regionBox[1] && regionBox[1]<=height
       && regionBox[2]>=0 && regionBox[2]<regionBox[3] && regionBox[3]<=width;
     state.box=validBox?[...regionBox]:cropped?sampleBox:fullBox;
+    const validCircle=validBox && regionCircle && Number.isFinite(regionCircle.row)
+      && Number.isFinite(regionCircle.col) && Number.isFinite(regionCircle.radius) && regionCircle.radius>0;
+    setRegionCircle(validCircle?{...regionCircle}:null);
     el('globalOpacity').value=100*state.globalOpacity;
     el('globalOpacityVal').textContent=Math.round(100*state.globalOpacity)+'%';
     update();
