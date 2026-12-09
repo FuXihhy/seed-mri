@@ -192,6 +192,11 @@
     .viewer-images > .pane { display: block; grid-row: auto; }
   }
   #fourierSlice { cursor: crosshair; }
+  :is(#raw, #fourierSlice)[data-selecting="true"] { touch-action: none; }
+  #regionOverlay { position: absolute; z-index: 2; box-sizing: border-box; pointer-events: none; border: 2px solid #90f4df; background: #43d2b629; box-shadow: 0 0 0 1px #132e33; }
+  .region-tools { display: flex; flex-wrap: wrap; align-content: start; align-items: center; gap: 5px 8px; margin-top: 7px; }
+  .region-tools .hint:empty { display: none; }
+  #selectRegion[aria-pressed="true"] { background: var(--accent); color: white; }
   .viewer-images .fourier-slice-stage:has(canvas[hidden]) { background: #eaf0e9; }
   @media (min-width: 760px) {
     .viewer-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
@@ -294,13 +299,19 @@
           <div class="pane-head"><div class="slice-title"><h3 id="fourierSliceHeading">傅里叶横截面</h3><span class="meta" id="fourierSliceInfo"></span></div></div>
           <div class="image fourier-slice-stage">
             <canvas id="fourierSlice" hidden tabindex="0" aria-label="三维傅里叶幅度体的当前横截面。点击可标记位置，左右方向键可切层。"></canvas>
+            <div id="regionOverlay" aria-hidden="true" hidden></div>
             <div class="fourier-placeholder" id="fourierSliceEmpty"><p>生成三维傅里叶图像后，在这里查看对应截面。</p></div>
+          </div>
+          <div class="region-tools">
+            <button id="selectRegion" type="button" aria-pressed="false" aria-controls="fourierSlice" disabled>框选范围</button>
+            <button id="resetRegion" type="button" disabled>恢复范围</button>
+            <span class="hint" id="regionHint" role="status"></span>
           </div>
         </section>
         <section id="nativeSlicePane" class="pane slice-pane" hidden aria-labelledby="sliceHeading">
           <div class="pane-head"><div class="slice-title"><h3 id="sliceHeading">当前横截面</h3><span class="meta" id="sliceOffset"></span></div><span class="hint" id="markerText" role="status"></span></div>
           <div class="image"><canvas id="raw" tabindex="0" aria-label="当前横截面，点击标记位置，左右键跳到相邻层。"></canvas></div>
-          <p class="hint" id="sliceGeometry"></p>
+          <div><p class="hint" id="sliceGeometry"></p></div>
         </section>
       </div>
       <div class="viewer-settings" role="group" aria-label="三维视图与横截面设置">
@@ -797,7 +808,7 @@
     const cutoff=clamp(Number(sourceConfig.cutoff)||0,0,globalPeak);
     const opacitySpan=Math.max((globalPeak-cutoff)*.42,globalPeak*.05,Number.EPSILON);
     const state={z:centers[clamp(sourceConfig.initialIndex??Math.floor((nz-1)/2),0,nz-1)],
-      yaw:-.34,elevation:.77,zoom:1,cut:true,cropped:true,globalOpacity:1,
+      yaw:-.34,elevation:.77,zoom:1,cut:true,cropped:true,regionBox:null,globalOpacity:1,
       windowFactor:1,reverseZ:false,marker:null};
     const context=canvas.getContext('2d',{alpha:false});
     const raster=document.createElement('canvas'),rasterContext=raster.getContext('2d',{alpha:false});
@@ -848,7 +859,7 @@
       const ratio=Math.min(devicePixelRatio||1,2),cw=Math.round(w*ratio),ch=Math.round(h*ratio);
       if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;
       const sx=state.reverseZ?-shearX:shearX,sy=state.reverseZ?-shearY:shearY;
-      const [top,bottom,left,right]=state.cropped?sampleBox:fullBox;
+      const [top,bottom,left,right]=state.regionBox || (state.cropped?sampleBox:fullBox);
       const cx=(left+right-1)/2,cy=(top+bottom-1)/2,mmW=(right-left)*dx,mmH=(bottom-top)*dy;
       const hx=mmW/2,hy=mmH/2,fullZ=nz*dz,info=getPlaneInfo(),cap=info.sampledZ-zMid;
       const zLow=-zMid-dz/2,zHigh=state.cut?cap:zMid+dz/2,zCentre=(zLow+zHigh)/2,hz=(zHigh-zLow)/2;
@@ -941,6 +952,7 @@
     function setView(view={},fast=false) {
       for(const name of ['yaw','elevation','zoom','z','windowFactor','globalOpacity'])if(Number.isFinite(view[name]))state[name]=view[name];
       for(const name of ['cut','cropped','reverseZ'])if(typeof view[name]==='boolean')state[name]=view[name];
+      if(Object.hasOwn(view,'regionBox'))state.regionBox=view.regionBox?[...view.regionBox]:null;
       if(Object.hasOwn(view,'marker'))state.marker=view.marker?{row:view.marker.row,col:view.marker.col}:null;
       state.z=clamp(state.z,0,endZ);state.elevation=clamp(state.elevation,-1.55,1.55);state.zoom=clamp(state.zoom,.55,3);
       state.windowFactor=clamp(state.windowFactor,.05,1.8);state.globalOpacity=clamp(state.globalOpacity,0,1);
@@ -976,6 +988,134 @@
 </script>
 <script>/* Optional, original-K-space SE3D reconstruction. No reference images are used. */
 'use strict';
+// A region describes native voxel edges, in the same coordinates as viewBox.
+// Only the displayed footprint changes. A second selection is relative to the
+// visible footprint and is converted back to absolute native coordinates here.
+function createSliceRegionSelector(canvas, onSelect) {
+  const doc = canvas.ownerDocument;
+  const select = doc.getElementById('selectRegion'), reset = doc.getElementById('resetRegion');
+  const overlay = doc.getElementById('regionOverlay'), hint = doc.getElementById('regionHint');
+  const events = new AbortController(), options = {signal:events.signal};
+  const instructions = '拖动框选，Esc 取消。键盘可用方向键移动，按两次回车确定对角。';
+  let area, currentRegion, selecting = false, anchor, cursor, pointerId = null, suppressClick = false;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+
+  function explain(text) { if (hint && hint.textContent !== text) hint.textContent = text; }
+  function selectedSize() {
+    if (!currentRegion) return '';
+    const [top,bottom,left,right] = currentRegion;
+    return '选区 '+(right-left)+' × '+(bottom-top)+' 体素';
+  }
+  function drawPreview() {
+    if (!selecting || !cursor || !area) { overlay.hidden = true; return; }
+    const {left,right,top,bottom,x,y,w,h} = area;
+    const start = anchor || cursor;
+    const px = w/(right-left), py = h/(bottom-top);
+    const width = Math.abs(cursor.col-start.col)*px, height = Math.abs(cursor.row-start.row)*py;
+    overlay.style.left = (x+(Math.min(start.col,cursor.col)-left)*px)+'px';
+    overlay.style.top = (y+(Math.min(start.row,cursor.row)-top)*py)+'px';
+    overlay.style.width = Math.max(3,width)+'px';
+    overlay.style.height = Math.max(3,height)+'px';
+    overlay.hidden = false;
+  }
+  function release() {
+    const id = pointerId;
+    pointerId = null;
+    if (id !== null && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  }
+  function setSelecting(value) {
+    release();
+    selecting = value;
+    anchor = null; cursor = null;
+    select.setAttribute('aria-pressed', String(value));
+    canvas.dataset.selecting = String(value);
+    drawPreview();
+    explain(value ? instructions : selectedSize());
+    if (value) canvas.focus({preventScroll:true});
+  }
+  function point(event, mustHit) {
+    if (!area) return null;
+    const bounds = canvas.getBoundingClientRect();
+    const u = (event.clientX-bounds.left-area.x)/area.w, v = (event.clientY-bounds.top-area.y)/area.h;
+    if (!Number.isFinite(u) || !Number.isFinite(v) || (mustHit && (u<0 || v<0 || u>1 || v>1))) return null;
+    return {col:area.left+clamp(u,0,1)*(area.right-area.left),row:area.top+clamp(v,0,1)*(area.bottom-area.top)};
+  }
+  function commit() {
+    if (!anchor || !cursor) return;
+    const spanX = Math.abs(cursor.col-anchor.col)*area.w/(area.right-area.left);
+    const spanY = Math.abs(cursor.row-anchor.row)*area.h/(area.bottom-area.top);
+    const box = [Math.floor(Math.min(anchor.row,cursor.row)), Math.ceil(Math.max(anchor.row,cursor.row)),
+                 Math.floor(Math.min(anchor.col,cursor.col)), Math.ceil(Math.max(anchor.col,cursor.col))];
+    // A stray tap or a near-line does not change the view.
+    if (spanX < 3 || spanY < 3 || box[1]-box[0] < 2 || box[3]-box[2] < 2) {
+      anchor = null; cursor = null; drawPreview();
+      explain('选区太小，请重新框选。'); return;
+    }
+    setSelecting(false);
+    onSelect({regionBox:box, cropped:true});
+  }
+  function cancelPointer(event) {
+    if (event.pointerId === pointerId) setSelecting(false);
+  }
+  canvas.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressClick = selecting;
+    if (!selecting || pointerId !== null) return;
+    anchor = point(event, true); cursor = anchor;
+    if (!anchor) { drawPreview(); return; }
+    pointerId = event.pointerId; canvas.setPointerCapture(pointerId);
+    event.preventDefault(); drawPreview();
+  }, options);
+  canvas.addEventListener('pointermove', event => {
+    if (event.pointerId !== pointerId) return;
+    cursor = point(event,false); drawPreview();
+  }, options);
+  canvas.addEventListener('pointerup', event => {
+    if (event.pointerId !== pointerId) return;
+    cursor = point(event,false); release(); commit();
+  }, options);
+  canvas.addEventListener('pointercancel', cancelPointer, options);
+  canvas.addEventListener('lostpointercapture', cancelPointer, options);
+  select.addEventListener('click', () => { if (area) setSelecting(!selecting); }, options);
+  reset.addEventListener('click', () => {
+    setSelecting(false);
+    onSelect({regionBox:null,cropped:true});
+  }, options);
+  canvas.addEventListener('blur', event => {
+    if (selecting && event.relatedTarget !== select) setSelecting(false);
+  }, options);
+  select.disabled = false;
+  return {
+    update(nextArea, region) {
+      area = nextArea; currentRegion = region;
+      reset.disabled = !currentRegion;
+      if (selecting) drawPreview(); else explain(selectedSize());
+    },
+    blockClick() { return selecting || suppressClick; },
+    handleKey(event) {
+      if (!selecting) return false;
+      if (event.key === 'Escape') { event.preventDefault(); setSelecting(false); return true; }
+      const steps = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+      if (!area || (!steps[event.key] && event.key !== 'Enter')) return true;
+      event.preventDefault();
+      if (pointerId !== null) return true;
+      if (!cursor) cursor = {col:Math.floor((area.left+area.right)/2), row:Math.floor((area.top+area.bottom)/2)};
+      if (event.key === 'Enter') {
+        if (event.repeat) return true;
+        if (anchor) commit(); else { anchor = {...cursor}; drawPreview(); }
+      } else {
+        const [dc,dr] = steps[event.key], scale = event.shiftKey ? 5 : 1;
+        cursor = {col:clamp(cursor.col+scale*dc,area.left,area.right),row:clamp(cursor.row+scale*dr,area.top,area.bottom)};
+        drawPreview();
+      }
+      return true;
+    },
+    destroy() {
+      events.abort(); setSelecting(false); select.disabled = reset.disabled = true;
+      explain('');
+    }
+  };
+}
 function createFourierSection(canvas, config, result, onSelect) {
   const context = canvas.getContext('2d', {alpha:false});
   const [, nativeRows, nativeCols] = config.shape;
@@ -983,6 +1123,7 @@ function createFourierSection(canvas, config, result, onSelect) {
   const [, dy, dx] = displaySpacing(config);
   const fullBox = [0, nativeRows, 0, nativeCols];
   const factor = result.factor;
+  const regionSelector = createSliceRegionSelector(canvas, onSelect);
   let selectedView, planeInfo, hitBox, sampled, lastRaster = '', lastPaint = '';
 
   function paint() {
@@ -990,13 +1131,14 @@ function createFourierSection(canvas, config, result, onSelect) {
     const cssWidth = canvas.clientWidth, cssHeight = canvas.clientHeight;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.round(cssWidth * ratio), height = Math.round(cssHeight * ratio);
-    const [top, bottom, left, right] = (selectedView.cropped && config.viewBox) || fullBox;
+    const [top, bottom, left, right] = selectedView.regionBox || (selectedView.cropped && config.viewBox) || fullBox;
     const extentX = (right - left) * dx, extentY = (bottom - top) * dy;
     const scale = Math.min((cssWidth - 16) / extentX, (cssHeight - 12) / extentY);
     const pw = Math.max(1, Math.round(extentX * scale * ratio));
     const ph = Math.max(1, Math.round(extentY * scale * ratio));
     const x = Math.round((width - pw) / 2), y = Math.round((height - ph) / 2);
     hitBox = {x:x / ratio, y:y / ratio, w:pw / ratio, h:ph / ratio, top, bottom, left, right};
+    regionSelector.update(hitBox, selectedView.regionBox);
     const rasterKey = [planeInfo.denseIndex, top, bottom, left, right, pw, ph].join(',');
     const upper = (planeInfo.peak || 1) * (selectedView.windowFactor || 1);
     const marker = selectedView.marker;
@@ -1046,7 +1188,7 @@ function createFourierSection(canvas, config, result, onSelect) {
     lastPaint = paintKey;
   }
   function clicked(event) {
-    if (!hitBox) return;
+    if (!hitBox || regionSelector.blockClick()) return;
     const rect = canvas.getBoundingClientRect();
     const {x, y, w, h, top, bottom, left, right} = hitBox;
     const u = (event.clientX - rect.left - x) / w, v = (event.clientY - rect.top - y) / h;
@@ -1054,6 +1196,7 @@ function createFourierSection(canvas, config, result, onSelect) {
     onSelect({marker:{row:top + Math.floor(v * (bottom - top)), col:left + Math.floor(u * (right - left))},cut:true});
   }
   function keydown(event) {
+    if (regionSelector.handleKey(event)) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     event.preventDefault();
@@ -1069,6 +1212,7 @@ function createFourierSection(canvas, config, result, onSelect) {
     update(view, plane) { selectedView = view; planeInfo = plane; paint(); },
     destroy() {
       observer.disconnect();
+      regionSelector.destroy();
       canvas.removeEventListener('click', clicked);
       canvas.removeEventListener('keydown', keydown);
       sampled = null;
@@ -1210,6 +1354,7 @@ function createSliceDisplay(data,onChange=()=>{}) {
   if(!meta||(!data.complex&&!meta.layers?.length))return null;
   const [nz,ny,nx]=data.config.shape,plane=nx*ny;
   const originals=new Map(),cache=new Map(),pending=new Map(),failures=new Map();
+  const lifetime=new AbortController();
   let stopped=false,worker=null,workerURL=null,serial=0,running=null;
   const queue=[];
   const touch=(map,key,value,limit)=>{map.delete(key);map.set(key,value);while(map.size>limit)map.delete(map.keys().next().value);return value;};
@@ -1218,7 +1363,7 @@ function createSliceDisplay(data,onChange=()=>{}) {
   async function nativeComplex(k){
     if(data.complex)return data.complex.subarray(k*plane*2,(k+1)*plane*2);
     if(originals.has(k))return originals.get(k);
-    const layer=meta.layers[k],response=await fetch(layer.url,{cache:'force-cache'});
+    const layer=meta.layers[k],response=await fetch(layer.url,{cache:'force-cache',signal:lifetime.signal});
     if(!response.ok)throw Error('第 '+(k+1)+' 层复数数据加载失败。');
     const bytes=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     if(bytes.byteLength!==plane*8)throw Error('复数切片尺寸不符。');
@@ -1261,7 +1406,9 @@ function createSliceDisplay(data,onChange=()=>{}) {
         result=await compute({kind:'denoise',values:reference.values.slice(),width:reference.width,height:reference.height,
           options:{strength:data.denoiseStrength??50,spacingXY:[spacing[2]/4,spacing[1]/4],nativeSpacingXY:[spacing[2],spacing[1]],signalScale:metadata.signalScale,noiseSigma:metadata.noiseSigma}});
       }else{
-        const original=await nativeComplex(k),re=new Float32Array(plane),im=new Float32Array(plane);
+        const original=await nativeComplex(k);
+        lifetime.signal.throwIfAborted();
+        const re=new Float32Array(plane),im=new Float32Array(plane);
         for(let i=0;i<plane;i++){re[i]=original[2*i];im[i]=original[2*i+1];}
         result=await compute({re,im});
       }
@@ -1286,7 +1433,7 @@ function createSliceDisplay(data,onChange=()=>{}) {
     for(let i=0;i<values.length;i++){values[i]=first.values[i]+mix*(second.values[i]-first.values[i]);peak=Math.max(peak,originalFirst.values[i]+mix*(originalSecond.values[i]-originalFirst.values[i]));}
     return get.blend={...first,key:blendKey,values,peak};
   }
-  return {ensure,get,get failed(){return failures.size>0;},dispose(){stopped=true;worker?.terminate();if(workerURL)URL.revokeObjectURL(workerURL);const e=Error('数据集已切换。');running?.reject(e);queue.splice(0).forEach(t=>t.reject(e));cache.clear();originals.clear();}};
+  return {ensure,get,get failed(){return failures.size>0;},dispose(){stopped=true;lifetime.abort();worker?.terminate();if(workerURL)URL.revokeObjectURL(workerURL);const e=Error('数据集已切换。');running?.reject(e);queue.splice(0).forEach(t=>t.reject(e));cache.clear();originals.clear();}};
 }
 </script>
 <script id="seedLabels" type="application/octet-stream"></script>
@@ -1716,6 +1863,19 @@ function viewSize(canvas) {
   return {w,h,ratio};
 }
 const raw = el('raw'), three = el('three');
+const regionCanvas = hasFourierSource ? el('fourierSlice') : raw;
+const regionStage = regionCanvas.parentElement;
+const regionTools = el('selectRegion').parentElement;
+if (regionStage !== el('regionOverlay').parentElement) {
+  regionStage.append(el('regionOverlay'));
+  if (hasFourierSource) regionStage.after(regionTools);
+  else el('sliceGeometry').before(regionTools);
+}
+el('selectRegion').setAttribute('aria-controls', regionCanvas.id);
+const nativeSelector = hasFourierSource ? null : createSliceRegionSelector(raw, ({regionBox}) => {
+  state.box = regionBox || sampleBox;
+  update();
+});
 const rawCtx = raw.getContext('2d',{alpha:false}), ctx = three.getContext('2d',{alpha:false});
 let rawRect = null, smoothPlaneCache = null;
 function drawPlane() {
@@ -1729,6 +1889,8 @@ function drawPlane() {
   const ox=Math.round((raw.width-pw)/2),oy=Math.round((raw.height-ph)/2);
   const dw=pw/ratio,dh=ph/ratio,x=ox/ratio,y=oy/ratio;
   rawRect={x,y,dw,dh};
+  nativeSelector.update({x,y,w:dw,h:dh,top,bottom,left,right},
+    state.box===sampleBox || state.box===fullBox ? null : state.box);
   const at = locate(state.z), contrast = 255/(state.upper-windowLow||1);
   const detailed=detailedPlane(at);
   const cacheKey=[state.z,top,bottom,left,right,pw,ph,detailed?.key||'native'].join(',');
@@ -1970,7 +2132,7 @@ if(config.landmark) el('landmark').textContent=config.landmark.label || '定位�
 function update(fast=false, keepNumber=false){
   const selectedSoy=locations[state.selected];
   const singleSoy=soyModels.length===1?soyModels[0]:selectedSoy?.material===2?soyModels.find(m=>m.id===selectedSoy.objectId):null;
-  state.focusFit=!state.cut && !visible[0] && !visible[1] && showFits()?singleSoy:null;
+  state.focusFit=(state.box===sampleBox || state.box===fullBox) && !state.cut && !visible[0] && !visible[1] && showFits()?singleSoy:null;
   const at=locate(state.z),exact=at.low===at.high;
   syncPlaneWindow(at);
   const nearest='最近'+layerName+' · 第 '+sourceLayer(at.nearest)+' / '+depth+' 层';
@@ -2047,7 +2209,7 @@ el('landmark').onclick=()=>{
   state.marker={row:m.row,col:m.col};state.box=sampleBox;resetCamera();setZ(centers[m.index]);
 };
 raw.addEventListener('click',event=>{
-  if(!rawRect)return;
+  if(!rawRect || nativeSelector?.blockClick())return;
   const rect=raw.getBoundingClientRect(),{x,y,dw,dh}=rawRect;
   const a=(event.clientX-rect.left-x)/dw,b=(event.clientY-rect.top-y)/dh;
   if(a<0||a>=1||b<0||b>=1)return;
@@ -2058,6 +2220,7 @@ raw.addEventListener('click',event=>{
   state.cut=true;update();
 });
 raw.addEventListener('keydown',event=>{
+  if(nativeSelector?.handleKey(event))return;
   if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
     event.preventDefault();stepPlane(event.key==='ArrowRight'?1:-1);
   }
@@ -2157,14 +2320,15 @@ el('globalOpacity').oninput=event=>{
 };
 const observer=new ResizeObserver(()=>{drawPlane();scheduleVolume()});observer.observe(document.querySelector('.viewer-panels'));
 function viewState(){return {reverseZ,materials:{visible:[...visible],inverted:[...inverted],colors:[...classColors],opacity:[...classOpacity],colored:state.colored,fit:el('fitOverlay').checked,filter:el('filterMode').value},z:state.z,yaw:state.yaw,elevation:state.elevation,zoom:state.zoom,
-    upper:state.upper,windowFactor:state.windowFactor,windowPeak:state.windowPeak,cut:state.cut,cropped:state.box===sampleBox,globalOpacity:state.globalOpacity,marker:state.marker?{...state.marker}:null};}
+    upper:state.upper,windowFactor:state.windowFactor,windowPeak:state.windowPeak,cut:state.cut,cropped:state.box!==fullBox||state.box===sampleBox,
+    regionBox:state.box===sampleBox||state.box===fullBox?null:[...state.box],globalOpacity:state.globalOpacity,marker:state.marker?{...state.marker}:null};}
 update();
 return {
   ready,
   refreshDisplay(){windowZ=NaN;update();},
   getView:viewState,
   restoreView(saved){
-    const {cropped,reverseZ:direction,materials,upper,windowFactor,windowPeak,...camera}=saved;
+    const {cropped,regionBox,reverseZ:direction,materials,upper,windowFactor,windowPeak,...camera}=saved;
     if(materials){
       visible.splice(0,visible.length,...materials.visible);
       inverted.splice(0,inverted.length,...materials.inverted);
@@ -2187,13 +2351,16 @@ return {
       const peak=Number.isFinite(windowPeak)&&windowPeak>0?windowPeak:currentPlanePeak();
       state.windowFactor=clamp(upper/(peak||1),.05,1.8);
     }
-    state.box=cropped?sampleBox:fullBox;
+    const validBox=Array.isArray(regionBox) && regionBox.length===4 && regionBox.every(Number.isInteger)
+      && regionBox[0]>=0 && regionBox[0]<regionBox[1] && regionBox[1]<=height
+      && regionBox[2]>=0 && regionBox[2]<regionBox[3] && regionBox[3]<=width;
+    state.box=validBox?[...regionBox]:cropped?sampleBox:fullBox;
     el('globalOpacity').value=100*state.globalOpacity;
     el('globalOpacityVal').textContent=Math.round(100*state.globalOpacity)+'%';
     update();
   },
   setLayer:k=>setZ(centers[reverseZ?last-k:k]),
-  dispose(){observer.disconnect();clearTimeout(settle);cancelAnimationFrame(pending);}
+  dispose(){nativeSelector?.destroy();observer.disconnect();clearTimeout(settle);cancelAnimationFrame(pending);finishInitialFrame();}
 };
 }
 </script>
@@ -3297,6 +3464,7 @@ async function activateDataset(data, source = '已导入', view = null) {
   activeDataset=data;data.displayReady=false;displayGain=view?.windowFactor||1;
   data.sliceDisplay=createSliceDisplay(data,()=>{if(activeDataset===data&&data.displayReady){volumeView?.refreshDisplay();showSpatial();}});
   if(data.sliceDisplay)await data.sliceDisplay.ensure(config.initialIndex??Math.floor((nz-1)/2)).catch(error=>{data.displayError=error.message;});
+  if(activeDataset!==data)return;
   volumeView=mountVolume(config,displayValues(data),data.labels,view?.reverseZ || false,vox,data.sliceDisplay,syncFourierView);
   if (view) volumeView.restoreView(view);
   bindVolumeActions();
@@ -3325,7 +3493,9 @@ async function activateDataset(data, source = '已导入', view = null) {
   el('spatialTitle').textContent=a.kind==='fid'?'傅里叶重建 · 空间域幅度':'空间域 · DICOM 切片';
   el('dataIndex').max=nz-1;el('dataIndex').value=config.initialIndex??Math.floor((nz-1)/2);showSpatial();
   el('processNote').textContent=[a.fftNote||(!hasK?'DICOM 已保存空间域灰度，直接按层位置载入。':''),a.geometryNote].filter(Boolean).join(' ');
-  await volumeView.ready;data.displayReady=true;
+  await volumeView.ready;
+  if(activeDataset!==data)return;
+  data.displayReady=true;
   document.body.classList.remove('preparing-images');
   el('startupStatus').hidden=true;
 }
